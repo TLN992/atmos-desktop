@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  <!-- Atmos Files' icon (core/system/files/files-icon.mjs), in the colours Files draws its folders in with
+       Atmos's accent (files.css: --folder-back is the accent 62% over black, --folder-front 88% over white). -->
+  <path fill="#20835f" d="M5.5 3.5H9.4C10.2 3.5 10.9 3.9 11.4 4.5L12.6 6H18.5C19.9 6 21 7.1 21 8.5V8.6H3V6C3 4.6 4.1 3.5 5.5 3.5Z"/>
+  <path fill="#4cd8a5" d="M3 10.4H21V17.5C21 18.9 19.9 20 18.5 20H5.5C4.1 20 3 18.9 3 17.5Z"/>
+</svg>

@@ -1,0 +1,52 @@
+NixOS: the installed apps (desktop-entries.cjs: the Applications place, and the
+terminal files-terminal.cjs finds among them) include .desktop files that are
+links. Every app in a NixOS profile (/run/current-system/sw/share/applications,
+/etc/profiles/per-user/<you>/share/applications) is a link into the Nix store,
+and Atmos took only plain files, so it saw none of them. A link counts as what
+it points to; one that points nowhere is skipped. Plus a test of that.
+
+--- a/core/js/core/desktop-entries.cjs
++++ b/core/js/core/desktop-entries.cjs
+@@ -114,8 +114,12 @@
+     try { entries = fsImpl.readdirSync(dir, { withFileTypes: true }); } catch { return out; }
+     for (const entry of entries) {
+       if (out.length >= MAX_ENTRIES) break;
+-      if (entry.isDirectory() && depth < DEPTH && !entry.name.startsWith('.')) filesIn(path.join(dir, entry.name), `${prefix}${entry.name}-`, depth + 1, out);
+-      else if (entry.isFile() && entry.name.endsWith('.desktop')) out.push({ id: `${prefix}${entry.name}`, file: path.join(dir, entry.name) });
++      // A link counts as what it points to (NixOS: a profile's apps, and folders of them, are links into the
++      // Nix store); one that points nowhere, as nothing.
++      let kind = entry;
++      if (entry.isSymbolicLink?.()) { try { kind = fsImpl.statSync(path.join(dir, entry.name)); } catch { continue; } }
++      if (kind.isDirectory() && depth < DEPTH && !entry.name.startsWith('.')) filesIn(path.join(dir, entry.name), `${prefix}${entry.name}-`, depth + 1, out);
++      else if (kind.isFile() && entry.name.endsWith('.desktop')) out.push({ id: `${prefix}${entry.name}`, file: path.join(dir, entry.name) });
+     }
+     return out;
+   }
+--- a/core/js/core/desktop-entries.test.cjs
++++ b/core/js/core/desktop-entries.test.cjs
+@@ -63,6 +63,25 @@
+   }
+ });
+ 
++test('a NixOS profile: each app a link into the store, a folder of them a link too; a link to nothing skipped', () => {
++  const root = tempDir(path.join(os.tmpdir(), 'atmos-apps-nix-'));
++  const store = path.join(root, 'nix', 'store', '0123-apps', 'share', 'applications');
++  const profile = path.join(root, 'profile', 'share');
++  fs.mkdirSync(path.join(store, 'kde'), { recursive: true });
++  fs.mkdirSync(path.join(profile, 'applications'), { recursive: true });
++  const app = (file, lines) => fs.writeFileSync(file, ['[Desktop Entry]', 'Type=Application', ...lines].join('\n'));
++  app(path.join(store, 'rio.desktop'), ['Name=Rio', 'Exec=rio', 'Categories=System;TerminalEmulator;']);
++  app(path.join(store, 'kde', 'konsole.desktop'), ['Name=Konsole', 'Exec=konsole']);
++  fs.symlinkSync(path.join(store, 'rio.desktop'), path.join(profile, 'applications', 'rio.desktop'));
++  fs.symlinkSync(path.join(store, 'kde'), path.join(profile, 'applications', 'kde'));
++  fs.symlinkSync(path.join(root, 'gone.desktop'), path.join(profile, 'applications', 'gone.desktop'));
++  const catalog = createAppCatalog({ env: { HOME: path.join(root, 'home'), XDG_DATA_DIRS: profile, PATH: '' }, pixmapDirs: [] });
++  assert.deepEqual(catalog.list().map(item => item.id), ['kde-konsole.desktop', 'rio.desktop']);
++  assert.deepEqual(catalog.list().find(item => item.id === 'rio.desktop').categories, ['System', 'TerminalEmulator']);
++  assert.equal(catalog.execFor('rio.desktop'), 'rio');
++  assert.equal(catalog.has('gone.desktop'), false);
++});
++
+ test('icons: hicolor in the user\'s folder and the system\'s, as data: URLs; a missing one none', () => {
+   const { catalog } = setup();
+   const apps = Object.fromEntries(catalog.list().map(app => [app.id, app]));

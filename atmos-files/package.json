@@ -1,0 +1,49 @@
+{
+  "name": "atmos-files",
+  "productName": "Atmos Files",
+  "version": "0.1.0",
+  "description": "Atmos's file manager as an app of its own, for any Linux desktop.",
+  "license": "GPL-3.0-only",
+  "private": true,
+  "main": "app/main.cjs",
+  "desktopName": "atmos-files.desktop",
+  "scripts": {
+    "start": "electron .",
+    "extract": "./extract.sh",
+    "test": "node scripts/test.cjs",
+    "build": "electron-builder --linux AppImage --x64"
+  },
+  "devDependencies": {
+    "electron": "44.13.3",
+    "electron-builder": "^26.15.3"
+  },
+  "build": {
+    "appId": "you.atmos.files",
+    "productName": "Atmos Files",
+    "asar": false,
+    "files": [
+      "app/**/*",
+      "core/**/*",
+      "!**/*.test.cjs",
+      "!app/preload.template.cjs"
+    ],
+    "linux": {
+      "target": "AppImage",
+      "icon": "core/assets/atmos-mark.png",
+      "executableName": "atmos-files",
+      "category": "System;FileTools;FileManager",
+      "mimeTypes": ["inode/directory"],
+      "desktop": {
+        "entry": {
+          "Name": "Atmos Files",
+          "GenericName": "File Manager",
+          "Exec": "atmos-files %U",
+          "StartupWMClass": "atmos-files"
+        }
+      }
+    },
+    "appImage": {
+      "artifactName": "AtmosFiles-${version}.${ext}"
+    }
+  }
+}

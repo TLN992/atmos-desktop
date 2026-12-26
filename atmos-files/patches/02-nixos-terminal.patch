@@ -1,0 +1,52 @@
+The computer's own terminal (files-terminal.cjs) on NixOS: xdg-terminal-exec,
+and a terminal $TERMINAL names, are looked for in the system's folders
+(system-bin.cjs: /run/current-system/sw/bin there), then in /usr/bin as Atmos
+does. Atmos looks only in /usr/bin, where NixOS has neither.
+
+Set one in configuration.nix (rio here):
+  xdg.terminal-exec = { enable = true; settings.default = [ "rio.desktop" ]; };
+or environment.sessionVariables.TERMINAL = "rio";
+
+--- a/core/system/files/host/files-terminal.cjs
++++ b/core/system/files/host/files-terminal.cjs
+@@ -9,14 +9,18 @@
+  */
+ const path = require('path');
+ const { execArgs } = require('./files-open.cjs');
++const { findSystemBin } = require('../../../js/core/system-bin.cjs');
+ 
+ const XDG = '/usr/bin/xdg-terminal-exec';
++/** Where a program of that name may be: the system's folders (system-bin.cjs, NixOS's too), then /usr/bin. */
++const placesOf = name => [findSystemBin(name), path.join('/usr/bin', name)].filter(Boolean);
+ 
+ /** [program, ...arguments], or null. `apps` the catalogue's list, `execFor(id)` an app's Exec, `runs(file)` whether it's a program there. */
+ function terminalCommand({ env, apps, execFor, runs }) {
+-  if (runs(XDG)) return [XDG];
+-  const said = env.TERMINAL && (path.isAbsolute(env.TERMINAL) ? env.TERMINAL : path.join('/usr/bin', path.basename(env.TERMINAL)));
+-  if (said && runs(said)) return [said];
++  const xdg = [findSystemBin('xdg-terminal-exec'), XDG].find(file => file && runs(file));
++  if (xdg) return [xdg];
++  const said = env.TERMINAL && (path.isAbsolute(env.TERMINAL) ? [env.TERMINAL] : placesOf(path.basename(env.TERMINAL))).find(file => runs(file));
++  if (said) return [said];
+   const desktops = (env.XDG_CURRENT_DESKTOP || '').split(':').filter(Boolean);
+   const terminals = apps.filter(app => app.categories?.includes('TerminalEmulator'));
+   const ofThisDesktop = app => app.categories.some(category => desktops.includes(category));
+--- a/core/system/files/host/files-terminal.test.cjs
++++ b/core/system/files/host/files-terminal.test.cjs
+@@ -6,6 +6,7 @@
+ const path = require('node:path');
+ const { spawn } = require('node:child_process');
+ const { terminalCommand, openTerminal } = require('./files-terminal.cjs');
++const { findSystemBin } = require('../../../js/core/system-bin.cjs');
+ 
+ const APPS = [
+   { id: 'a', categories: ['System', 'TerminalEmulator'] }, { id: 'editor', categories: ['Utility'] }, { id: 'bare' },
+@@ -18,6 +19,8 @@
+   assert.deepEqual(ask({ TERMINAL: 'foo' }, ['/usr/bin/xdg-terminal-exec', '/usr/bin/foo']), ['/usr/bin/xdg-terminal-exec']);
+   assert.deepEqual(ask({ TERMINAL: 'foo' }, ['/usr/bin/foo']), ['/usr/bin/foo']);
+   assert.deepEqual(ask({ TERMINAL: '/opt/foo' }, ['/opt/foo']), ['/opt/foo']);
++  const sh = findSystemBin('sh');  // NixOS: /bin/sh or /run/current-system/sw/bin/sh, no /usr/bin/sh
++  assert.deepEqual(ask({ TERMINAL: 'sh' }, [sh]), [sh], 'one said by name: found in the system\'s folders, not only /usr/bin');
+   assert.deepEqual(ask({ TERMINAL: 'gone' }), ['term-a'], 'one that isn\'t there is passed over');
+   assert.deepEqual(ask({ XDG_CURRENT_DESKTOP: 'KDE' }), ['env', 'X=1', 'term-k', '--new', 'a b'], 'no field code left in it');
+   assert.equal(ask({}, [], [APPS[1], APPS[2]]), null);

@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en" data-panel>
+<head>
+<meta charset="UTF-8">
+<!-- Atmos Files, standalone (main.cjs serves this with its policy). The
+     window's chrome is window.css and window.js; everything in the body is
+     Atmos Files' own (core/system/files). -->
+<title>Files</title>
+<link rel="stylesheet" href="./window.css">
+<link rel="stylesheet" href="../core/css/context-menu.css">
+<link rel="stylesheet" href="../core/system/files/files.css">
+</head>
+<body>
+<!-- No window buttons: niri closes, maximises and fullscreens windows by its
+     own keys; closing Files' last tab (Ctrl+W) closes it too. This row is
+     only the picker's title (Files' own window has its tabs there). -->
+<header class="panel-titlebar" hidden>
+  <span class="panel-titlebar-label"></span>
+</header>
+<main class="panel-body"></main>
+<script type="module" src="./window.js"></script>
+</body>
+</html>
