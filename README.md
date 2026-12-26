@@ -1,112 +1,110 @@
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/highres-white-title.png">
-    <source media="(prefers-color-scheme: light)" srcset="docs/images/highres-black-title.png">
-    <img alt="Atmos" src="docs/images/highres-black-title.png" width="100%">
-  </picture>
-</p>
+# Atmos Files for NixOS
 
-![Opening Files and Settings from the launcher, turning the wallpaper's hue, dragging the desktop, and changing wallpapers](docs/images/canvas.webp)
+The file manager of the [Atmos desktop](https://github.com/samsaraserenade/atmos-desktop),
+on its own and packaged for NixOS: tabs, a preview panel, thumbnails, a text
+and code editor, Convert, zip, drives, the Trash with undo, search and git
+history. It's made for a tiling compositor like niri, so the window has no
+buttons.
 
-Atmos is a desktop for Arch Linux, inspired by Windows. No desktop icons, just
-a space you can drag around like a canvas.
+![Atmos Files showing a Pictures folder with thumbnails and the preview panel](atmos-files/docs/screenshot.png)
 
-It's free, open source and a solo project, on a custom Wayland compositor based
-on Hyprland.
+This repository is a fork of atmos-desktop. Its `nixos` branch holds only the
+file manager ([`atmos-files/`](atmos-files)). The `desktop` branch is Atmos
+itself, as upstream has it.
 
 ## Install
 
-**Step 1:** Boot the latest [Arch ISO](https://archlinux.org/download/), run
-archinstall and set:
+In `/etc/nixos/flake.nix`, add an input:
 
-- Profile: Minimal
-- Network: NetworkManager
-- User account: yourself, as a superuser (sudo)
-- Locales: your keyboard layout, language and time zone
-- NVIDIA's open driver, if you have an NVIDIA card
-
-**Step 2:** Sign into your account and run:
-
-```sh
-curl -fsSL https://atmos.you/install -o install.sh
-bash install.sh
+```nix
+inputs = {
+  # …
+  atmos-files = {
+    url = "github:TLN992/atmos-desktop/nixos?dir=atmos-files";
+    inputs.nixpkgs.follows = "nixpkgs";
+  };
+};
 ```
 
-Then press Enter to reboot, and it's done! Run it again to update or repair.
+Your modules need `inputs`: pass it with
+`specialArgs = { inherit inputs; };` in `nixosSystem` if you don't already.
+Then, in a module:
 
-More in [docs/INSTALL.md](docs/INSTALL.md), and how to
-[remove it](docs/INSTALL.md#removing-atmos).
+```nix
+{ pkgs, inputs, ... }:
+{
+  environment.systemPackages = [
+    inputs.atmos-files.packages.${pkgs.stdenv.hostPlatform.system}.default
+  ];
 
-## Features
+  # The terminal "Open Terminal Here" starts (here rio), for other apps too.
+  xdg.terminal-exec = {
+    enable = true;
+    settings.default = [ "rio.desktop" ];
+  };
 
-### Desktop
+  # Optional: open folders with Atmos Files.
+  xdg.mime.defaultApplications."inode/directory" = "atmos-files.desktop";
+}
+```
 
-- Taskbar and launcher
-- Floating windows with snap layouts
-- Alt+Tab for windows, Super+Tab to see everything at once
-- Video, GIF and image wallpapers
-- Snipping Tool and screen recorder
-- Terminal
+and run `sudo nixos-rebuild switch`. To update later, run
+`nix flake update atmos-files` in `/etc/nixos` and rebuild.
 
-Everything on the taskbar after the Atmos button can be dragged to the left,
-centre or right. The clock and Now Playing are extensions: turn them off, or
-make your own.
+You can also use the overlay: add `inputs.atmos-files.overlays.default` to
+`nixpkgs.overlays` and install `pkgs.atmos-files`. To try it without
+installing: `nix run "github:TLN992/atmos-desktop/nixos?dir=atmos-files"`.
 
-### Canvas
+Mounting, unmounting and ejecting drives need the udisks2 service
+(`services.udisks2.enable = true;`). Most desktops turn it on already.
 
-Your windows sit on a canvas that carries on past the edges of the screen:
+## Use
 
-- Drag the desktop to move around it, or hold Super and drag from anywhere
-- Super+scroll to zoom out, Super+A to see every window
+```
+atmos-files [folder | file]...    a tab for each; a file opens its folder with it selected
+  --frame                         use the compositor's window decorations
+```
 
-### Files
+Starting it again adds the new tabs to the window that's already open.
 
-Files is a superapp for managing local files.
+- **Window.** There are no window buttons: niri closes, maximises and
+  fullscreens windows with its own keys. Closing the last tab (Ctrl+W) also
+  closes the window. The window's app ID is `atmos-files`, for window rules.
+- **Terminal.** "Open Terminal Here" starts the first of: the terminal set
+  with `xdg.terminal-exec`, the one `$TERMINAL` names, or an installed
+  terminal app (alphabetically).
+- **Opened files** start with your session's environment, not Electron's.
+- **Settings** are kept in `~/.config/atmos-files`.
 
-![Files with a document open beside the folder, formatted, with its outline](docs/images/files.webp)
+## What works
 
-Select something and the sidebar shows it, without opening another app:
+Everything in Files that doesn't need the rest of the Atmos desktop:
 
-- Pictures, videos and songs
-- Text and Markdown, which you can edit
-- Code, with an outline of every function
-- Git history, with the diff of every commit
-- Drives, with what you can clear
+- browsing in tabs, search, the optional file index, bookmarks
+- copy, move, rename, drag and drop, also to and from other apps
+- the Trash, with undo
+- previews, and thumbnails of pictures, videos, AppImages and jars
+- a song's tags, cover and waveform
+- the text and code editor, and a file's git history
+- Convert (pictures, video, audio, also at another size), zip and unzip
+- drives: mount, unmount, eject, free space, clean-up
+- "Open with…", the Applications place, "Open Terminal Here"
 
-It also converts media, zips and unzips, and searches your home folder
-instantly once you turn its index on.
+What doesn't work without Atmos (Files says so when you try): Set as
+Wallpaper, clearing old pacman packages, being other apps' file chooser, and
+Atmos's own shortcuts.
 
-## Extensions
+## How it's made
 
-Apps in Atmos are extensions: plain HTML, CSS and JavaScript that share one
-Electron runtime, instead of each shipping their own.
+Atmos's own Files code, copied unchanged from Atmos (now 2.0.26), with three
+small NixOS patches. It runs in an Electron window of its own, and a Nix
+package brings Electron and every program Files uses (ffmpeg, bubblewrap,
+udisks, git and so on). How it fits together, and how to take a newer Atmos,
+is in [`atmos-files/README.md`](atmos-files/README.md).
 
-They can have windows, taskbar boxes, launcher commands and background work, and
-follow your theme without any code of their own. They run sandboxed and can only
-use what they declare; one that needs full access says so before you approve it.
+## Credits and licence
 
-- [Build an extension](docs/DEVELOPMENT.md#build-an-extension)
-- [API guide](ATMOS_CORE_INTEGRATION.md)
-- [Security model](docs/SECURITY-MODEL.md)
-- [What Atmos connects to](docs/CONNECTIONS.md)
-- [How Atmos fits together](docs/OVERVIEW.md)
-
-## Development
-
-Building Atmos, the repository layout and tests:
-[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
-
-## Community
-
-Follow Atmos development on [X](https://x.com/atmosdesktop).
-
-Rev, the mascot of Atmos, has a community token. You don't need it to download,
-use or contribute to Atmos: [more about Rev and $REV](docs/REV.md).
-
-## License
-
-[GPL-3.0](LICENSE), with the [Atmos Extension Exception](LICENSE-EXCEPTION.md).
-Copyright 2026 samsaraserenade; see [NOTICE](NOTICE).
-
-Extensions that use Atmos only through its SDK (MIT) can have any licence,
-including a paid, closed one.
+Atmos and Atmos Files are by [samsaraserenade](https://github.com/samsaraserenade),
+under the GPL-3.0-only licence with an exception ([LICENSE](LICENSE),
+[LICENSE-EXCEPTION.md](LICENSE-EXCEPTION.md), [NOTICE](NOTICE)). The NixOS
+port is under the same licence.

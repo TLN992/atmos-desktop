@@ -88,7 +88,7 @@ stdenvNoCC.mkDerivation {
 
   meta = {
     description = "Atmos's file manager as an app of its own";
-    homepage = "https://github.com/samsaraserenade/atmos-desktop";
+    homepage = "https://github.com/TLN992/atmos-desktop/tree/nixos";
     license = lib.licenses.gpl3Only;
     platforms = lib.platforms.linux;
     mainProgram = "atmos-files";

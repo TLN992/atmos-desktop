@@ -1,23 +1,35 @@
 #!/usr/bin/env bash
-# Copies Atmos Files (and the few Atmos Core modules it imports) out of an
-# atmos-desktop checkout into ./core, byte for byte and in the same layout, so
-# every relative require/import in it still resolves, then applies this port's
-# patches (./patches/*.patch, in order: NixOS programs, terminal, app links). Run it again to
-# take a newer Atmos: nothing under ./core is edited by hand (a change to it is
-# a patch); the standalone glue is all in ./app.
+# Copies Atmos Files (and the few Atmos Core modules it imports) out of Atmos
+# into ./core, byte for byte and in the same layout, so every relative
+# require/import in it still resolves, then applies this port's patches
+# (./patches/*.patch, in order: NixOS programs, terminal, app links). Run it
+# again to take a newer Atmos: nothing under ./core is edited by hand (a change
+# to it is a patch); the standalone glue is all in ./app.
 #
-#   ./extract.sh [path/to/atmos-desktop]
+#   ./extract.sh                 Atmos as upstream/desktop has it (git fetch upstream first)
+#   ./extract.sh <tag|commit>    another of its versions, e.g. v2.0.26
+#   ./extract.sh <folder>        an atmos-desktop checkout
 #
-# Default: the atmos-desktop checkout this folder is in (the fork: Atmos's code
-# is right beside it), else ../atmos-desktop.
+# A version is read from this repository's git (git archive), not from files on
+# disk: the fork's nixos branch keeps none of Atmos's own files.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-if [[ -n "${1:-}" ]]; then src="$1"
-elif [[ -f "$here/../core/system/files/files-app.js" ]]; then src="$here/.."
-else src="$here/../atmos-desktop"; fi
-src="$(cd "$src" && pwd)"
-[[ -f "$src/core/system/files/files-app.js" ]] || { echo "not an atmos-desktop checkout: $src" >&2; exit 1; }
+want="${1:-upstream/desktop}"
+commit=""
+if [[ -d "$want" ]]; then
+  src="$(cd "$want" && pwd)"
+else
+  repo="$(git -C "$here" rev-parse --show-toplevel 2>/dev/null)" || { echo "not a folder, and not in a git repository: $want" >&2; exit 1; }
+  commit="$(git -C "$repo" rev-parse --verify --quiet "$want^{commit}")" || {
+    echo "no $want in this repository$([[ $want == upstream/* ]] && printf ': first\n  git remote add upstream https://github.com/samsaraserenade/atmos-desktop.git   (once)\n  git fetch upstream')" >&2
+    exit 1
+  }
+  src="$(mktemp -d)"
+  trap 'rm -rf "$src"' EXIT
+  git -C "$repo" archive "$commit" core docs package.json LICENSE LICENSE-EXCEPTION.md NOTICE | tar -x -C "$src"
+fi
+[[ -f "$src/core/system/files/files-app.js" ]] || { echo "no Atmos Files in $want" >&2; exit 1; }
 
 # Files itself: the window (renderer) and its host (main process), tests included.
 FILES_DIR=core/system/files
@@ -87,11 +99,15 @@ grep -q '^  /\*@ATMOS_FILES_BRIDGE@\*/$' "$template" || { echo "no bridge marker
 
 # Where it came from.
 {
-  # Atmos's own repository (a fork's upstream), and the last of its commits that changed what's copied.
-  echo "source:  $(git -C "$src" config --get remote.upstream.url 2>/dev/null || git -C "$src" config --get remote.origin.url 2>/dev/null || echo "$src")"
-  echo "commit:  $(git -C "$src" log -1 --format=%H -- core docs package.json LICENSE LICENSE-EXCEPTION.md NOTICE 2>/dev/null || echo unknown)"
+  if [[ -n "$commit" ]]; then   # Atmos's own repository (the fork's upstream), and the commit read
+    echo "source:  $(git -C "$repo" config --get remote.upstream.url 2>/dev/null || echo "$repo")"
+    echo "commit:  $commit"
+  else
+    echo "source:  $(git -C "$src" config --get remote.origin.url 2>/dev/null || echo "$src")"
+    echo "commit:  $(git -C "$src" rev-parse HEAD 2>/dev/null || echo unknown)"
+    [[ -z "$(git -C "$src" status --porcelain -- core docs 2>/dev/null)" ]] || echo "note:    the checkout had uncommitted changes"
+  fi
   echo "version: $(sed -n 's/^  "version": "\(.*\)",$/\1/p' "$src/package.json")"
-  [[ -z "$(git -C "$src" status --porcelain -- core docs 2>/dev/null)" ]] || echo "note:    the checkout had uncommitted changes"
   echo "patches: ${patches[*]:-none}"
 } > "$here/core/UPSTREAM"
 
@@ -105,4 +121,4 @@ while IFS= read -r file; do
 done < <(find "$here/core" -type f \( -name '*.js' -o -name '*.cjs' -o -name '*.mjs' \) ! -name '*.test.*' ! -name 'files-panel.js')
 [[ $missing == 0 ]] || { echo "some imports have no file: add them to DEPS" >&2; exit 1; }
 
-echo "extracted Atmos Files from $src ($(sed -n 's/^commit:  //p' "$here/core/UPSTREAM" | cut -c1-7)) into $here/core"
+echo "extracted Atmos Files from $([[ -n $commit ]] && echo "$want" || echo "$src") ($(sed -n 's/^commit:  //p' "$here/core/UPSTREAM" | cut -c1-7)) into $here/core"

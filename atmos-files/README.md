@@ -1,211 +1,146 @@
-# Atmos Files, standalone, for NixOS
+# atmos-files: working on the port
 
-[Atmos](https://github.com/samsaraserenade/atmos-desktop)'s file manager,
-taken out of the Atmos desktop and run as an Electron app of its own, packaged
-for NixOS (and set up for tiling compositors such as niri).
+How Atmos Files for NixOS is put together, and how to keep it up to date.
+Installing and using it is in the [main README](../README.md).
 
-This folder lives in a fork of atmos-desktop
-([TLN992/atmos-desktop](https://github.com/TLN992/atmos-desktop), branch
-`nixos`), next to Atmos's own code. `core/` here is Atmos's
-`core/system/files` and the few Core modules it imports, laid out as in Atmos
-so every relative `require`/`import` still resolves, with the three small
-patches in `patches/` applied. Everything written for the standalone app is in
-`app/` and `nix/`. `core/UPSTREAM` says which Atmos it is (now 2.0.26).
+## How it fits together
 
-## Install on NixOS
+- **`core/`** is Atmos's own code: `core/system/files` and the few Core
+  modules it imports, laid out as in Atmos so every relative `require` and
+  `import` still resolves. `extract.sh` copies it from Atmos and applies the
+  patches in `patches/`. Nothing in it is edited by hand. `core/UPSTREAM` says
+  which Atmos commit it is and which patches it has.
+- **`app/`** is the standalone app around it: the main process (`main.cjs`),
+  the preload, and the window (`index.html`, `window.js`, `window.css`).
+  `main.cjs` gives Files' `createFilesMain` what Atmos's desktop would, and
+  turns off what needs the rest of Atmos.
+- **`nix/`** is the package: Electron, the programs Files runs, and a launcher
+  that keeps the session's environment for the apps Files opens.
 
-In `/etc/nixos/flake.nix`, an input:
+The fork's branches:
 
-```nix
-inputs = {
-  # …
-  atmos-files = {
-    url = "github:TLN992/atmos-desktop/nixos?dir=atmos-files";
-    inputs.nixpkgs.follows = "nixpkgs";
-  };
-};
-```
+| Branch | What |
+|---|---|
+| `nixos` | This port, and nothing else of Atmos. The root `.gitignore` ignores everything outside `atmos-files/` (and the README and licence files) |
+| `desktop` | A mirror of upstream Atmos. Never merge it into `nixos`: `extract.sh` reads Atmos from git, so no merge is needed |
 
-(`outputs` needs no change when it passes `inputs` to the modules, as
-`specialArgs = { inherit inputs; }` does.) Then in a module such as
-`packages.nix`:
-
-```nix
-{ pkgs, inputs, ... }:
-{
-  environment.systemPackages = [
-    inputs.atmos-files.packages.${pkgs.stdenv.hostPlatform.system}.default
-  ];
-
-  # The terminal Files opens (Open Terminal Here), and other apps too:
-  xdg.terminal-exec = {
-    enable = true;
-    settings.default = [ "rio.desktop" ];
-  };
-
-  # Optional: open folders with it.
-  xdg.mime.defaultApplications."inode/directory" = "atmos-files.desktop";
-}
-```
-
-and `sudo nixos-rebuild switch`. To take a newer version later:
-`nix flake update atmos-files` in `/etc/nixos`, then rebuild.
-
-Or use the overlay (`inputs.atmos-files.overlays.default` in
-`nixpkgs.overlays`, then `pkgs.atmos-files`). Without flakes:
-`pkgs.callPackage (src + "/atmos-files/nix/package.nix") { }`.
-
-Drives (mount, unmount, eject) need the udisks2 service
-(`services.udisks2.enable`; most desktops already turn it on).
-
-From a checkout, without installing:
+## A clone to work in
 
 ```sh
-nix-build                     # ./result/bin/atmos-files
-nix profile add --file .      # for you only
+git clone -b nixos https://github.com/TLN992/atmos-desktop.git
+cd atmos-desktop
+git remote add upstream https://github.com/samsaraserenade/atmos-desktop.git
+git fetch upstream
+cd atmos-files
 ```
 
-### What the package brings
+`gh repo clone` adds the `upstream` remote by itself.
 
-Electron 44, which Atmos pins, as long as nixpkgs has it; after that, nixpkgs'
-own newer Electron. Also every program Files runs (`nix/runtime.nix`):
-coreutils, util-linux, udisks, glib (`gio`), gtk3 (`gtk-launch`), bubblewrap,
-ffmpeg, libarchive (`bsdtar`), squashfs-tools and git. Its build stops if one
-of them goes missing. Its launcher hands their folders to Files, so nothing
-depends on what's in your profile. The exceptions are the terminal and Wine,
-which Files finds in your system (`/run/current-system/sw/bin`).
+## Run it from here
 
-## Use
-
+```sh
+nix-shell --run 'electron .'          # Electron 44 and the programs Files runs, as the package has them
+nix-build && ./result/bin/atmos-files # the package itself
 ```
-atmos-files [folder | file | file:// URI]...   a tab at each; a file is chosen in its folder
-  --frame                                      a window with the compositor's decorations, not Files' tabs
-  --devtools                                   F12 opens DevTools
-```
-
-Launching it again opens the new tabs in the window that's already running.
-
-**On niri** (or any tiling compositor) the window has no buttons: Files' tabs
-run the whole width of its top row. niri does all of that with its own keys
-(close-window, maximize-column, fullscreen-window). Closing Files' last tab
-(Ctrl+W) closes the window too, and double-clicking the tabs' row does
-nothing. The folder picker (Move to…, Copy to…) keeps a title row with its
-name, without buttons.
-
-The window's Wayland app ID is `atmos-files`, for niri window rules:
-`window-rule { match app-id="^atmos-files$"; … }`.
-
-**The terminal** (Open Terminal Here) is, as in Atmos 2.0.26 when Files runs
-without Atmos, the first of: `xdg-terminal-exec` (the freedesktop default
-terminal, `xdg.terminal-exec` above), the terminal `$TERMINAL` names, or an
-installed terminal app (alphabetically: kitty before rio). It starts in the
-folder.
-
-## What works
-
-Everything in Files that doesn't need the rest of the Atmos desktop: tabs, the
-preview sidebar, the text and code editor, thumbnails, a song's tags, cover
-and waveform, Convert (also at a size), zip and unzip, an AppImage's or a
-jar's own icon, the Trash and undo, copy, move and drag and drop (also to and
-from other apps), drives (mount, unmount, eject, free space), search and the
-optional index, git history, "Open with…", the Applications place, and Open
-Terminal Here.
-
-The apps Files opens get your session's environment (`LD_LIBRARY_PATH`,
-`XDG_DATA_DIRS`, GIO modules), not the one Electron's Nix wrapper sets up for
-itself (`nix/session-env.sh`, `cleanEnv` in `app/main.cjs`).
-
-These need the rest of Atmos, so they're off. Files shows its usual message
-when you try one:
-
-- **Set as Wallpaper**: answers "The wallpaper couldn't be set".
-- **Clearing old packages** (a drive's clean-up), which goes through Atmos's
-  Terminal and pacman. The other clean-up items work.
-- **Files as other apps' file chooser** (Atmos's xdg-desktop-portal backend)
-  and Atmos's **"Open folders from other apps"** (atmos-control). For the
-  second, set `atmos-files.desktop` as your `inode/directory` handler instead
-  (above).
-- **Atmos's own keys** (Alt+\` and Alt+\\).
-
-The settings folder is `~/.config/atmos-files`. "Index my files" keeps its
-index where Atmos does (`~/.local/share/atmos/files-index`).
-
-## The NixOS patches
-
-Atmos is written for Arch. Files finds programs only in fixed system folders
-(`/usr/bin`, `/bin`, … `/run/current-system/sw/bin`), never through `PATH`,
-its bubblewrap sandbox mounts only `/usr`, and it reads installed apps as
-plain files. `patches/` changes that and nothing else. Off NixOS each change
-does nothing:
-
-| Patch | What |
-|---|---|
-| `01-nixos-programs.patch` | `system-bin.cjs` also looks in the folders the launcher gives it (`ATMOS_BIN_DIRS`, accepted only as `/nix/store/…/bin`). The modules that ran `/usr/bin/git`, `du`, `lsblk`, `findmnt`, `udisksctl`, `ionice` or used `PATH=/usr/bin:/bin` (`cp`, `prlimit`) go through it. The sandbox also mounts `/nix/store` read-only (still no network, no home, no writing) and `/etc/ld.so.cache` |
-| `02-nixos-terminal.patch` | `xdg-terminal-exec`, and a terminal `$TERMINAL` names, are looked for in the system's folders too, not only `/usr/bin` |
-| `03-nixos-app-links.patch` | Installed apps that are links count (every app in a NixOS profile is a link into the store). Without it the Applications place, and the terminal search, see none of them |
-
-`extract.sh` applies them after copying Atmos's code, and stops if one no
-longer applies. Rebase it then: make the change by hand in a fresh extract,
-and regenerate the patch with `diff -u` against Atmos's file (the patch's
-header says what it changes).
 
 ## Taking a newer Atmos
 
-In a clone of the fork, on `nixos`:
-
 ```sh
-git fetch upstream && git merge upstream/desktop   # Atmos's new code, beside this folder
-cd atmos-files
-./extract.sh                                       # copied from it, patched
-./scripts/nixos-test.sh && ./scripts/nixos-test.sh --smoke
-git add -A . && git commit && git push
+git fetch upstream
+./extract.sh                          # Atmos as upstream/desktop has it, patched
+./scripts/nixos-test.sh               # Atmos's tests
+./scripts/nixos-test.sh --smoke       # the built package, started headless
+git add -A . && git commit -m "Atmos 2.0.x" && git push
 ```
 
-then `nix flake update atmos-files` in `/etc/nixos`. Never edit anything under
-`core/` or `app/preload.cjs` by hand: the next extract overwrites it. Make a
-change to Atmos's code a patch in `patches/`. If Atmos changes what
-`createFilesMain` is given or how `files-app.js` is mounted, the place to
-adapt is `app/main.cjs` or `app/window.js`.
+Then run `nix flake update atmos-files` in `/etc/nixos` and rebuild.
+
+`extract.sh` reads Atmos with `git archive`, from `upstream/desktop` by
+default. `./extract.sh v2.0.26` takes a tag or commit instead, and
+`./extract.sh ../path/to/atmos-desktop` takes a checkout.
+
+If a patch no longer applies, `extract.sh` stops and says which one. Make that
+change again by hand in the newly copied file, then regenerate the patch
+against Atmos's file:
+
+```sh
+mkdir -p /tmp/atmos && git archive upstream/desktop core | tar -x -C /tmp/atmos   # Atmos's files, as they are
+diff -u --label a/<file> --label b/<file> /tmp/atmos/<file> <file>
+```
+
+Keep the patch's header, which explains it, and run `./extract.sh` again to
+check it applies.
+
+If Atmos changes what `createFilesMain` is given, or how `files-app.js` is
+mounted, adapt `app/main.cjs` or `app/window.js`. Atmos's
+`core/system/files/files-panel.js` shows how Atmos mounts it.
+
+## The patches
+
+Atmos is written for Arch. Files finds programs only in fixed system folders,
+never through `PATH`; its bubblewrap sandbox mounts only `/usr`; and it reads
+installed apps as plain files. Off NixOS, each change does nothing.
+
+| Patch | What |
+|---|---|
+| `01-nixos-programs.patch` | `system-bin.cjs` also looks in the folders the launcher gives it (`ATMOS_BIN_DIRS`, accepted only as `/nix/store/…/bin`). The modules that ran `/usr/bin/git`, `du`, `lsblk`, `findmnt`, `udisksctl` or `ionice`, or set `PATH=/usr/bin:/bin` (`cp`, `prlimit`), go through it. The sandbox also mounts `/nix/store` read-only (still no network, no home, no writing) |
+| `02-nixos-terminal.patch` | `xdg-terminal-exec`, and the terminal `$TERMINAL` names, are also looked for in the system's folders, not only `/usr/bin` |
+| `03-nixos-app-links.patch` | Installed apps that are symlinks count. Every app in a NixOS profile is one, so without it the Applications place and the terminal search find none |
+
+## The package
+
+`nix/package.nix` installs `app/` and `core/` (without tests) and wraps
+Electron in a launcher. Before Electron starts, the launcher:
+
+- notes the session's `LD_LIBRARY_PATH`, `XDG_DATA_DIRS`, GIO and pixbuf
+  modules (`nix/session-env.sh`), so the apps Files opens get them back
+  (`cleanEnv` in `app/main.cjs`);
+- clears `LD_LIBRARY_PATH`, so Electron loads its own libraries;
+- sets `ATMOS_BIN_DIRS` to the folders of the programs in `nix/runtime.nix`.
+
+It uses Electron 44, which Atmos pins, while nixpkgs has it, then nixpkgs'
+newer default. Its build stops if a program in `nix/runtime.nix` goes
+missing.
+
+## Tests
+
+```sh
+./scripts/nixos-test.sh                         # Atmos's test suite, in nix/test-env.nix
+./scripts/nixos-test.sh --smoke [out.png] [folder]
+```
+
+Atmos's tests assume Arch's `/usr/bin`, so they run in an FHS environment
+(`nix/test-env.nix`). With Atmos 2.0.26, 331 pass. Two skip themselves (one
+needs `/var/tmp` on another drive than `/tmp`, one a git checkout of Atmos).
+`scripts/test.cjs` leaves out five, and says why:
+
+- four read Atmos's own `main.js`, `preload.js` and `index.html` to check how
+  Atmos wires Files in, and that wiring isn't here;
+- "convert at a size" counts an animated WebP's frames with ffprobe, which in
+  nixpkgs (8.1) can't read one back. The WebP itself has every frame.
+
+The smoke test starts the built package headless and checks the window, a
+listing, thumbnails, the folder picker, that there are no window buttons, and
+the environment opened apps get. It saves screenshots.
 
 ## Layout
 
 | Path | What |
 |---|---|
-| `app/main.cjs` | Main process: the IPC gate, Files' two windows (its own and the folder picker), the page protocol, the environment opened apps get, and the call to Files' `createFilesMain` |
-| `app/preload.template.cjs` | The preload. `extract.sh` splices Atmos's `window.atmosCore.files` bridge into it to make `app/preload.cjs` |
-| `app/index.html`, `window.js`, `window.css` | The window around Files (no buttons; the picker's title row), the theme (Atmos Dark, or Atmos Light when the desktop prefers light) |
-| `app/icon.svg` | The app icon: Files' own folder, in its folder colours |
-| `core/` | Atmos's code with `patches/`. `core/UPSTREAM` records the commit and the patches |
+| `app/main.cjs` | Main process: the IPC gate, Files' two windows (its own and the folder picker), the page protocol, the environment opened apps get, the call to `createFilesMain` |
+| `app/preload.template.cjs` | The preload. `extract.sh` adds Atmos's `window.atmosCore.files` bridge to it, making `app/preload.cjs` |
+| `app/index.html`, `window.js`, `window.css` | The window around Files and its theme (Atmos Dark, or Atmos Light when the desktop prefers light) |
+| `app/icon.svg` | The app icon: Files' folder, in its colours |
+| `core/` | Atmos's code, patched. Generated by `extract.sh` |
+| `patches/` | The NixOS patches, applied in order |
+| `extract.sh` | Copies Atmos's code into `core/` and applies the patches |
 | `flake.nix`, `default.nix` | The package, the app, an overlay and a dev shell |
 | `nix/package.nix` | The package |
-| `nix/runtime.nix` | The programs Files runs, pinned |
-| `nix/session-env.sh` | The launcher's note of the session's environment, for the apps Files opens |
-| `nix/test-env.nix` | An FHS environment for Atmos's test suite, which assumes Arch's `/usr/bin` |
-| `shell.nix` | Working on it: `nix-shell --run 'electron .'` |
-| `scripts/nixos-test.sh` | The test suite (in `nix/test-env.nix`), or `--smoke`: the built package started headless |
-| `scripts/smoke.cjs` | Starts the app headless; checks the window, the listing, thumbnails, the picker and the opened apps' environment, and saves screenshots |
-
-## Tests
-
-```sh
-./scripts/nixos-test.sh                         # Atmos's test suite for Files
-./scripts/nixos-test.sh --smoke [out.png] [folder]
-```
-
-With Atmos 2.0.26: 331 tests pass. Two skip themselves here (one needs
-`/var/tmp` on another drive than `/tmp`, one a git checkout of Atmos). Not
-run:
-
-- four that read Atmos's own `main.js`, `preload.js` and `index.html`: they
-  check how Atmos wires Files in, and that wiring isn't here;
-- "convert at a size": the animated WebP it makes has every frame, but it
-  counts them with ffprobe, and nixpkgs' ffprobe (8.1) can't read an animated
-  WebP back. Its other checks pass (`scripts/test.cjs` says more).
-
-The smoke test passes on the built package, thumbnails included.
-
-## Licence
-
-GPL-3.0-only, as Atmos (`LICENSE`, `LICENSE-EXCEPTION.md`, `NOTICE`, copied
-from Atmos). Atmos Files is © samsaraserenade. `app/`, `nix/`, `patches/`,
-`scripts/` and `extract.sh` are the standalone port around it.
+| `nix/runtime.nix` | The programs Files runs |
+| `nix/session-env.sh` | The launcher's note of the session's environment |
+| `nix/test-env.nix` | The FHS environment for Atmos's tests |
+| `shell.nix` | The dev shell |
+| `scripts/nixos-test.sh` | Runs the tests, or `--smoke` |
+| `scripts/test.cjs`, `scripts/smoke.cjs` | The test runner and the smoke test |
+| `docs/ATMOS_FILES.md` | Atmos's own documentation of Files (copied by `extract.sh`) |
+| `docs/screenshot.png` | The main README's screenshot (a demo folder) |
