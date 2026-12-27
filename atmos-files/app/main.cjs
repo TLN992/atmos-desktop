@@ -149,7 +149,7 @@ function registerPageProtocol() {
 // ── Files' windows (what Atmos's panel-window-host.cjs is to Files) ──
 const _windows = new Map(); // FILES | PICK -> BrowserWindow
 const _icon = () => {
-  const image = nativeImage.createFromPath(path.join(CORE, 'assets', 'atmos-mark.png'));
+  const image = nativeImage.createFromPath(path.join(CORE, 'assets', 'icon-linux.png'));
   return image.isEmpty() ? undefined : image;
 };
 

@@ -55,6 +55,7 @@ DEPS=(
   core/js/core/hypr.cjs                 #   its DESKTOP_ID (pure; nothing in it runs)
   core/js/core/session-control.cjs      # files-handler.test.cjs only
   core/assets/atmos-mark.png            # the drag icon's fallback
+  core/assets/icon-linux.png            # the app icon: Atmos's logo, as Atmos gives its own windows (main.js WINDOW_ICON)
 )
 
 rm -rf "$here/core"

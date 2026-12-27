@@ -49,7 +49,14 @@ stdenvNoCC.mkDerivation {
     rm $share/app/preload.template.cjs
     find $share/core -name '*.test.cjs' -delete
 
-    install -Dm644 app/icon.svg $out/share/icons/hicolor/scalable/apps/atmos-files.svg
+    # The icon: Atmos's logo (core/assets/icon-linux.png, 512 px), and smaller, at the sizes launchers look for.
+    icons=$out/share/icons/hicolor
+    install -Dm644 core/assets/icon-linux.png $icons/512x512/apps/atmos-files.png
+    for size in 16 24 32 48 64 128 256; do
+      mkdir -p $icons/"$size"x"$size"/apps
+      PATH=${runtime.binDirs} ffmpeg -v error -i core/assets/icon-linux.png -vf scale=$size:$size:flags=lanczos \
+        -frames:v 1 $icons/"$size"x"$size"/apps/atmos-files.png
+    done
     install -Dm644 -t $out/share/doc/atmos-files LICENSE EXTENSION-EXCEPTION.md NOTICE core/UPSTREAM
 
     # Every program Files runs is in the folders it's given.
