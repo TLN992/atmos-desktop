@@ -27,7 +27,9 @@ else
   }
   src="$(mktemp -d)"
   trap 'rm -rf "$src"' EXIT
-  git -C "$repo" archive "$commit" core docs package.json LICENSE LICENSE-EXCEPTION.md NOTICE | tar -x -C "$src"
+  # The licence exception's file has had two names (see below): this takes whichever the version has.
+  git -C "$repo" archive "$commit" core docs package.json LICENSE NOTICE \
+    $(git -C "$repo" ls-tree --name-only "$commit" -- EXTENSION-EXCEPTION.md LICENSE-EXCEPTION.md) | tar -x -C "$src"
 fi
 [[ -f "$src/core/system/files/files-app.js" ]] || { echo "no Atmos Files in $want" >&2; exit 1; }
 
@@ -65,7 +67,17 @@ done
 
 mkdir -p "$here/docs"
 cp -a "$src/docs/ATMOS_FILES.md" "$here/docs/ATMOS_FILES.md"
-for legal in LICENSE LICENSE-EXCEPTION.md NOTICE; do cp -a "$src/$legal" "$here/$legal"; done
+# Atmos's licence: the GPL, its Extension Exception and NOTICE. The exception is
+# EXTENSION-EXCEPTION.md, or LICENSE-EXCEPTION.md in Atmos 2.0.26 and before;
+# here it's always the first.
+exception=""
+for name in EXTENSION-EXCEPTION.md LICENSE-EXCEPTION.md; do
+  [[ -f "$src/$name" ]] && { exception="$src/$name"; break; }
+done
+[[ -n "$exception" ]] || { echo "no licence exception (EXTENSION-EXCEPTION.md) in $want" >&2; exit 1; }
+cp -a "$src/LICENSE" "$src/NOTICE" "$here/"
+cp -a "$exception" "$here/EXTENSION-EXCEPTION.md"
+rm -f "$here/LICENSE-EXCEPTION.md"
 
 # This port's patches, in order. Each is tried first: one that no longer fits
 # (Atmos changed those lines) stops here, with nothing of it applied.

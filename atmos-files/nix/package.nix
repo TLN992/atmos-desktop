@@ -31,7 +31,7 @@ stdenvNoCC.mkDerivation {
       ../core
       ../package.json
       ../LICENSE
-      ../LICENSE-EXCEPTION.md
+      ../EXTENSION-EXCEPTION.md
       ../NOTICE
     ];
   };
@@ -50,7 +50,7 @@ stdenvNoCC.mkDerivation {
     find $share/core -name '*.test.cjs' -delete
 
     install -Dm644 app/icon.svg $out/share/icons/hicolor/scalable/apps/atmos-files.svg
-    install -Dm644 -t $out/share/doc/atmos-files LICENSE LICENSE-EXCEPTION.md NOTICE core/UPSTREAM
+    install -Dm644 -t $out/share/doc/atmos-files LICENSE EXTENSION-EXCEPTION.md NOTICE core/UPSTREAM
 
     # Every program Files runs is in the folders it's given.
     for program in ${lib.escapeShellArgs runtime.programs}; do

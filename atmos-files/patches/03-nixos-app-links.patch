@@ -7,7 +7,7 @@ it points to; one that points nowhere is skipped. Plus a test of that.
 
 --- a/core/js/core/desktop-entries.cjs
 +++ b/core/js/core/desktop-entries.cjs
-@@ -114,8 +114,12 @@
+@@ -115,8 +115,12 @@
      try { entries = fsImpl.readdirSync(dir, { withFileTypes: true }); } catch { return out; }
      for (const entry of entries) {
        if (out.length >= MAX_ENTRIES) break;
@@ -24,8 +24,8 @@ it points to; one that points nowhere is skipped. Plus a test of that.
    }
 --- a/core/js/core/desktop-entries.test.cjs
 +++ b/core/js/core/desktop-entries.test.cjs
-@@ -63,6 +63,25 @@
-   }
+@@ -80,6 +80,25 @@
+   assert.ok(!icon('huge'));
  });
  
 +test('a NixOS profile: each app a link into the store, a folder of them a link too; a link to nothing skipped', () => {

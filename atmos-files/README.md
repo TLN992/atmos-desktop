@@ -110,8 +110,9 @@ missing.
 ```
 
 Atmos's tests assume Arch's `/usr/bin`, so they run in an FHS environment
-(`nix/test-env.nix`). With Atmos 2.0.26, 331 pass. Two skip themselves (one
-needs `/var/tmp` on another drive than `/tmp`, one a git checkout of Atmos).
+(`nix/test-env.nix`). With Atmos at a7cf320 (past 2.0.26), 332 pass. Two
+skip themselves (one needs `/var/tmp` on another drive than `/tmp`, one a git
+checkout of Atmos).
 `scripts/test.cjs` leaves out five, and says why:
 
 - four read Atmos's own `main.js`, `preload.js` and `index.html` to check how

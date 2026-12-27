@@ -96,15 +96,16 @@ Atmos's own shortcuts.
 
 ## How it's made
 
-Atmos's own Files code, copied unchanged from Atmos (now 2.0.26), with three
-small NixOS patches. It runs in an Electron window of its own, and a Nix
-package brings Electron and every program Files uses (ffmpeg, bubblewrap,
-udisks, git and so on). How it fits together, and how to take a newer Atmos,
-is in [`atmos-files/README.md`](atmos-files/README.md).
+Atmos's own Files code, copied unchanged from Atmos (now a little past
+2.0.26: [`atmos-files/core/UPSTREAM`](atmos-files/core/UPSTREAM) names the
+commit), with three small NixOS patches. It runs in an Electron window of its
+own, and a Nix package brings Electron and every program Files uses (ffmpeg,
+bubblewrap, udisks, git and so on). How it fits together, and how to take a
+newer Atmos, is in [`atmos-files/README.md`](atmos-files/README.md).
 
 ## Credits and licence
 
 Atmos and Atmos Files are by [samsaraserenade](https://github.com/samsaraserenade),
 under the GPL-3.0-only licence with an exception ([LICENSE](LICENSE),
-[LICENSE-EXCEPTION.md](LICENSE-EXCEPTION.md), [NOTICE](NOTICE)). The NixOS
+[EXTENSION-EXCEPTION.md](EXTENSION-EXCEPTION.md), [NOTICE](NOTICE)). The NixOS
 port is under the same licence.
