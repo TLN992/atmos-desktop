@@ -10,23 +10,30 @@
  *   song      its cover (pressed: played or paused, by its row's player,
  *             song.js), title, artist and album, and its waveform
  *             (waveform.js), its scrubber while it's shown here
- *   folder    what's in it, and its size
+ *   folder    what's in it, as the list would have it; one pressed: the folder opened, with it chosen
  *   drive     how full it is and what could be cleared (cleanup.js)
- *   anything  its details (what Properties says)
+ *   package   an Atmos package (.atmos): what it is, what it asks for, and Install (package.js)
+ *   program   its own icon, large (an AppImage's, a jar's)
+ *   anything  that it has no preview (its details are Properties': Space)
  *   several   how many, and their size together
+ *
+ * The list says what a file is called, how big and how old it is: no header here says it again (30 Dec).
  *
  * Under a picture, a video or a song (or several of one kind): what it can become (convert.js).
  *
  * Every name is put in as text, never as markup. What it asked for and no
  * longer shows is dropped (a newer choice wins).
  */
-import { UI } from './icons.js';
+import { UI, kindIcon } from './icons.js';
 import * as M from './model.js';
 import { openText } from './text.js';
 import { createWaveform } from './waveform.js';
 import { createCleanup } from './cleanup.js';
 import { createConvert } from './convert.js';
+import { openPackage } from './package.js';
 
+const NO_LOOK = 'No preview for this kind of file';
+const INSIDE = 200;    // a folder's items shown, the rest counted
 const KEEP_MS = 20000; // a video's token renewed this often while it's shown
 
 /**
@@ -41,18 +48,11 @@ export function createPreview({ api, host, ask, onResize = () => {}, onEscape = 
   panel.hidden = true;
   panel.innerHTML = `
     <div class="files-preview-edge" title="Drag to resize"></div>
-    <div class="files-preview-head">
-      <span class="files-preview-icon"></span>
-      <div class="files-preview-titles"><div class="files-preview-name"></div><div class="files-preview-sub"></div></div>
-      <div class="files-preview-tools"></div>
-    </div>
+    <div class="files-preview-head"></div>
     <div class="files-preview-body"></div>`;
   host.append(panel);
-  const nameEl = panel.querySelector('.files-preview-name');
-  const subEl = panel.querySelector('.files-preview-sub');
-  const iconEl = panel.querySelector('.files-preview-icon');
   const body = panel.querySelector('.files-preview-body');
-  const tools = panel.querySelector('.files-preview-tools'); // a text file's own: its history, Outline, Save
+  const tools = panel.querySelector('.files-preview-head'); // a text file's own: its history, Outline, Save
 
   let open = false;
   let shownKey = null;   // what's shown now (a subject's key)
@@ -99,8 +99,6 @@ export function createPreview({ api, host, ask, onResize = () => {}, onEscape = 
     text = null;
     body.replaceChildren();
     tools.replaceChildren();
-    panel.querySelector('.files-history-caption')?.remove();
-    panel.querySelector('.files-preview-titles').classList.remove('is-telling');
     body.className = 'files-preview-body';
   }
   const note = (words, extra = '') => {
@@ -121,24 +119,9 @@ export function createPreview({ api, host, ask, onResize = () => {}, onEscape = 
     }
     return list;
   }
-  function head(subject) {
-    nameEl.textContent = subject.title ?? (subject.name ? M.displayOf(subject.name) : '');
-    nameEl.title = nameEl.textContent;
-    subEl.textContent = subject.sub || '';
-    iconEl.innerHTML = subject.icon || '';
-    // Its thumbnail where it has one (Files' own token URL), as an element: never markup from outside.
-    if (subject.thumb) {
-      const at = turn;
-      const image = document.createElement('img');
-      image.alt = '';
-      image.src = subject.thumb;
-      image.addEventListener('load', () => { if (at === turn) iconEl.replaceChildren(image); }, { once: true });
-    }
-  }
-
   /**
    * What to show: { key, kind: 'none' | 'drive' | 'many' | 'text' | 'image' | 'video' | 'audio' | 'folder' | 'info',
-   * name, path, sub, icon, rows (its details), count, bytes }. The same key again does nothing.
+   * name, path, icon, inside (a folder's: what's in it), count, size }. The same key again does nothing.
    */
   async function show(subject) {
     if (!open) return;
@@ -152,27 +135,36 @@ export function createPreview({ api, host, ask, onResize = () => {}, onEscape = 
     shownBase = subject.base || null;
     // From one song to another: the one shown stays until the next is ready.
     if (!(subject.kind === 'audio' && sung)) clear();
-    head(subject);
+    panel.setAttribute('aria-label', subject.name ? `Preview: ${M.displayOf(subject.name)}` : 'Preview');
     const still = () => mine === turn && open;
     const conversion = () => (subject.convert ? [(convert = createConvert({ ...subject.convert, onEscape })).element] : []);
     switch (subject.kind) {
       case 'none':
-        body.append(note('Choose a file to see it here'));
+        body.append(note(subject.trashed ? 'Restore it to see it here' : 'Choose a file to see it here', 'files-preview-empty'));
         return;
       case 'drive':
         cleanup = createCleanup({ api, path: subject.path, ...drive });
         body.append(cleanup.element);
         return;
-      case 'many':
-        body.append(note(`${M.countLabel(subject.count)} chosen`, 'files-preview-big'), facts([['Size together', subject.bytes ? M.formatSize(subject.bytes) : null]]), ...conversion());
+      case 'many': {
+        const pending = note('Counting…');
+        body.append(note(`${M.countLabel(subject.count)} chosen`, 'files-preview-big'), pending, ...conversion());
+        const size = await subject.size();
+        if (still() && size) pending.replaceWith(facts([['Size together', size]]));
         return;
+      }
+      case 'program': {
+        const face = document.createElement('div');
+        face.className = 'files-preview-program';
+        if (subject.picture) { const own = document.createElement('img'); own.src = subject.picture; own.alt = ''; face.append(own); } else face.innerHTML = subject.icon;
+        body.append(face);
+        return;
+      }
       case 'text': {
         let read;
         try { read = await api.readText(subject.path); } catch (error) {
           if (!still()) return;
-          // Not text after all (or too big): its details, as any other file.
-          if (!subject.program) body.append(note(error.code === 'ETOOBIG' ? 'Too big to show here (2 MB at most)' : error.code === 'ENOTTEXT' ? 'No preview for this kind of file' : M.errorText(error.code)));
-          body.append(facts(subject.rows || []));
+          body.append(note(error.code === 'ETOOBIG' && !subject.wordless ? 'Too big to show here (2 MB at most)' : ['ETOOBIG', 'ENOTTEXT'].includes(error.code) ? NO_LOOK : M.errorText(error.code), 'files-preview-empty'));
           return;
         }
         if (!still()) return;
@@ -185,13 +177,13 @@ export function createPreview({ api, host, ask, onResize = () => {}, onEscape = 
         let media;
         try { media = await api.media(subject.path); } catch (error) {
           if (!still()) return;
-          body.append(note(error.code === 'ENOTMEDIA' ? 'No preview for this kind of file' : M.errorText(error.code)), facts(subject.rows || []));
+          body.append(note(error.code === 'ENOTMEDIA' ? NO_LOOK : M.errorText(error.code), 'files-preview-empty'));
           return;
         }
         if (!still()) return;
         body.classList.add('files-preview-media');
         const element = document.createElement(media.kind === 'video' ? 'video' : 'img');
-        const sized = (width, height) => { if (width && height) subEl.textContent = [subject.sub, `${width} × ${height}`].filter(Boolean).join(' · '); convert?.setOwn({ width, height }); };
+        const sized = (width, height) => { convert?.setOwn({ width, height }); };
         element.className = 'files-preview-picture';
         element.src = media.url;
         if (media.kind === 'video') {
@@ -209,7 +201,7 @@ export function createPreview({ api, host, ask, onResize = () => {}, onEscape = 
           element.addEventListener('load', () => { if (still()) sized(element.naturalWidth, element.naturalHeight); }, { once: true });
         }
         element.addEventListener('error', () => { if (still()) element.replaceWith(note('It couldn’t be shown')); }, { once: true });
-        body.append(element, ...conversion(), facts(subject.rows || []));
+        body.append(element, ...conversion());
         return;
       }
       case 'audio': {
@@ -225,21 +217,39 @@ export function createPreview({ api, host, ask, onResize = () => {}, onEscape = 
         return;
       }
       case 'folder': {
-        body.append(note('Counting…'));
-        const info = await api.folderInfo(subject.path).catch(() => null);
+        let inside;
+        try { inside = await subject.inside(still); } catch (error) { if (still()) body.append(note(M.errorText(error.code), 'files-preview-empty')); return; }
         if (!still()) return;
-        body.replaceChildren();
-        body.append(facts([
-          ['Contains', info ? `${info.capped ? 'at least ' : ''}${M.countLabel(info.items)}` : null],
-          ['Folders inside', info?.folders ? `${info.capped ? 'at least ' : ''}${info.folders.toLocaleString()}` : null],
-          ['Size', info ? `${info.capped ? 'at least ' : ''}${M.formatSize(info.bytes)}` : null],
-          ...(subject.rows || []),
-        ]));
+        body.append(inside.items.length ? insideLook(subject, inside) : note('Nothing in it', 'files-preview-empty'));
         return;
       }
+      case 'package':
+        body.append(openPackage({ api, path: subject.path }));
+        return;
       default:
-        body.append(facts(subject.rows || []));
+        body.append(note(NO_LOOK, 'files-preview-empty'));
     }
+  }
+
+  /** A folder's items: icon, name and size, as many as are worth looking through. */
+  function insideLook(subject, { items, more }) {
+    const list = document.createElement('div');
+    list.className = 'files-inside';
+    for (const item of items.slice(0, INSIDE)) {
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = 'files-inside-row';
+      row.innerHTML = `<span class="files-icon">${kindIcon(M.kindOf(item))}</span><span class="files-name"></span><span class="files-inside-size"></span>`;
+      row.dataset.kind = M.kindOf(item);
+      row.querySelector('.files-name').textContent = M.displayOf(item.name);
+      row.title = M.displayOf(item.name);
+      if (!M.isFolder(item)) row.querySelector('.files-inside-size').textContent = M.formatSize(item.size);
+      row.addEventListener('click', () => subject.openInside(item));
+      list.append(row);
+    }
+    const rest = items.length - INSIDE;
+    if (rest > 0 || more) list.append(note(more ? 'And more' : `And ${rest.toLocaleString()} more`));
+    return list;
   }
 
   /** A song: its cover (pressed: played or paused), what it is, and its waveform (pressed: played from there). */

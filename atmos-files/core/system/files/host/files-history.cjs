@@ -20,7 +20,7 @@
  */
 const { execFile } = require('child_process');
 const path = require('path');
-const { systemBin } = require('../../../js/core/system-bin.cjs');
+const { systemBin } = require('../../computer/system-bin.cjs');
 const { decode, MAX_BYTES } = require('./files-text.cjs');
 
 const MOST = 300;

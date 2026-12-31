@@ -1,4 +1,4 @@
 source:  https://github.com/samsaraserenade/atmos-desktop.git
-commit:  a7cf320b884be2f9b089a7f3e0e4ec413afa03c5
-version: 2.0.26
-patches: 01-nixos-programs.patch 02-nixos-terminal.patch 03-nixos-app-links.patch
+commit:  5a197afb1477ba368fe33c6faede8a117bb22002
+version: 2.0.31
+patches: 01-nixos-programs.patch 02-nixos-terminal.patch 03-nixos-app-links.patch 04-nixos-appimages.patch

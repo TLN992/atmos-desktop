@@ -34,10 +34,10 @@ import * as M from './model.js';
 import { UI, placeIcon, kindIcon } from './icons.js';
 import { createView, ROW_SIZES } from './view.js';
 import { createPreview } from './preview.js';
-import { openMenuAt, openMenu, closeOpenMenu } from '../../js/core/context-menu.js';
+import { openMenuAt, openMenu, closeOpenMenu } from '../../shared/context-menu.js';
 import { createSong } from './song.js';
 import { convertKind } from './convert.js';
-import { tabDrag } from '../../js/sdk/tab-drag.js';
+import { tabDrag } from '../../sdk/tab-drag.js';
 
 const TYPE_AHEAD_MS = 900;
 const MAX_OPEN_AT_ONCE = 20;
@@ -57,7 +57,6 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
         <div class="files-nav">
           <button type="button" class="files-tool" data-act="back" title="Back (Alt+Left)" aria-label="Back">${UI.back}</button>
           <button type="button" class="files-tool" data-act="forward" title="Forward (Alt+Right)" aria-label="Forward">${UI.forward}</button>
-          <button type="button" class="files-tool" data-act="up" title="Up (Alt+Up)" aria-label="Up">${UI.up}</button>
         </div>
         <div class="files-pathbar">
           <div class="files-crumbs" role="navigation" aria-label="Path"></div>
@@ -137,7 +136,7 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
   let boxing = null;          // a box selection, while one's drawn: { tab, base (the keys chosen when it began), mode }
 
   const view = createView($('.files-body'), {
-    // Ctrl+wheel: rows 4 px bigger or smaller a notch; dragged column edges. Both kept (files-prefs.cjs list).
+    // Ctrl+wheel: rows 4 px bigger or smaller a notch, kept (files-prefs.cjs list).
     onZoom: step => {
       const next = Math.max(ROW_SIZES.min, Math.min(ROW_SIZES.max, view.rowSize + step * 4));
       if (next === view.rowSize) return;
@@ -145,13 +144,6 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
       prefs.list = { ...(prefs.list || {}), row: next };
       clearTimeout(zoomSave);
       zoomSave = setTimeout(() => { api.setPrefs({ list: { row: next } }).catch(() => {}); }, 400);
-    },
-    onColumnResize: (key, width) => {
-      const columns = { ...(prefs.list?.columns || {}) };
-      if (width === null) delete columns[key]; else columns[key] = width;
-      prefs.list = { ...(prefs.list || {}), columns };
-      // Saved whole (files-prefs.cjs merges list's keys, not each column): a column taken back is dropped.
-      api.setPrefs({ list: { columns } }).catch(() => {});
     },
     onItemClick: (index, event) => clickItem(index, event),
     onItemOpen: index => { cancelSlowRename(); const item = active.visible[index]; if (item) void openEntries(active, [item]); },
@@ -190,16 +182,34 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
   // An added place's icon: Documents, Pictures… their own when it's that folder, else a folder's.
   const placeIdOf = where => (places?.folders || []).find(folder => M.samePath(folder.path, where))?.id || 'folder';
 
-  function drawSidebar() {
-    if (!places) return;
-    // Home and Downloads always, then the folders you added (GTK's bookmarks file, in its order: renamed,
-    // moved, removed from their menu), then the Trash. Documents, Pictures and the rest only if added.
+  // Home and Downloads always, then the folders you added (GTK's bookmarks file: renamed and removed from
+  // their menu), then the Trash, until you move them. Documents, Pictures and the rest only if added.
+  function placeRows() {
     const rows = [
       { id: 'home', label: 'Home', location: { kind: 'folder', path: places.home } },
       ...places.folders.filter(folder => folder.id === 'downloads').map(folder => ({ id: folder.id, label: folder.label, location: { kind: 'folder', path: folder.path } })),
-      ...places.bookmarks.map((mark, index, all) => ({ id: placeIdOf(mark.path), label: mark.label, bookmark: mark, first: index === 0, last: index === all.length - 1, location: { kind: 'folder', path: mark.path } })),
+      ...places.bookmarks.map(mark => ({ id: placeIdOf(mark.path), label: mark.label, bookmark: mark, location: { kind: 'folder', path: mark.path } })),
       { id: 'trash', label: 'Trash', location: { kind: 'trash' } },
     ];
+    return M.inOrder(rows.map(row => ({ ...row, key: row.bookmark ? M.keyOf(row.bookmark.path) : row.id })), prefs.places || []);
+  }
+  function movePlace(key, to) {
+    const keys = placeRows().map(row => row.key), from = keys.indexOf(key);
+    if (from >= 0 && to !== from) {
+      prefs.places = keys.toSpliced(from, 1).toSpliced(to, 0, key);
+      api.setPrefs({ places: prefs.places }).catch(() => {});
+    }
+    drawSidebar(key);
+  }
+  const placeDrag = tabDrag(sidebar, {
+    items: '.files-place[data-place]', key: el => el.dataset.place, axis: 'y',
+    onDrop(el, from, to) { movePlace(el.dataset.place, to); },
+  });
+
+  /** `held`: the place that keeps the keyboard, or no key would reach Files once its row is drawn again. */
+  function drawSidebar(held = document.activeElement?.dataset.place) {
+    if (!places || placeDrag.dragging) return; // one held: drawn again once it's let go
+    const rows = placeRows();
     const group = document.createElement('div');
     group.className = 'files-place-group';
     group.append(Object.assign(document.createElement('div'), { className: 'files-place-heading', textContent: 'Places' }));
@@ -208,6 +218,7 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
       button.type = 'button';
       button.className = 'files-place';
       button.innerHTML = `${row.icon || placeIcon(row.id)}<span></span>`;
+      button.dataset.place = row.key;
       button.querySelector('span').textContent = row.label;
       button.title = pathless(row.location) ? locationLabel(row.location) : M.displayOf(row.location.path);
       button._place = row;
@@ -220,6 +231,7 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
     }
     sidebar.replaceChildren(group);
     sidebar.append(drawDrives());
+    if (held) [...group.children].find(el => el.dataset.place === held)?.focus({ preventScroll: true });
     markPlace();
   }
   /**
@@ -236,7 +248,7 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
     heading.textContent = 'Drives';
     group.append(heading);
     const rows = [
-      { id: 'root', label: ROOT_NAME, icon: UI.root, space: places.root?.space, location: { kind: 'folder', path: '/' } },
+      { id: 'root', label: ROOT_NAME, icon: UI.drive, space: places.root?.space, location: { kind: 'folder', path: '/' } },
       ...places.drives.map(drive => ({ id: 'drive', label: drive.label, icon: drive.removable || /^(vfat|exfat)$/.test(drive.fsType) ? UI.usb : UI.drive, space: drive.space, removable: drive.removable, location: { kind: 'folder', path: drive.path } })),
       ...(places.offers || []).map(offer => ({ id: 'offer', label: offer.label || `${M.formatSize(offer.size)} drive`, icon: offer.removable || /^(vfat|exfat)$/.test(offer.fsType) ? UI.usb : UI.drive,
         device: offer.device, removable: offer.removable, size: offer.size, location: { kind: 'unmounted', path: offer.device } })),
@@ -301,7 +313,7 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
   async function ejectDrive(row) {
     const where = row.location.path;
     for (const tab of tabs) if (tab.location.kind === 'folder' && M.isInside(tab.location.path, where)) go(tab, { kind: 'folder', path: homePath() });
-    notice(`Ejecting \u201c${row.label}\u201d\u2026`);
+    notice(`Ejecting \u201c${row.label}\u201d\u2026 leave it in`, null, true);
     try {
       await api.eject(typeof where === 'string' ? where : M.displayOf(where));
       notice(`\u201c${row.label}\u201d can be removed now`);
@@ -409,30 +421,51 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
     setPreview(true, { keep: false });
     previewLent = true;
   }
+  const selectionSizes = M.selectionSizes(item => api.folderInfo(pathOf(active, item)));
+  /** What's in the folder at `path`, for the panel: { items, more }. Stopped at INSIDE_MOST, or once it isn't `wanted`. */
+  const INSIDE_MOST = 5000;
+  async function insideOf(path, tab, wanted) {
+    const request = ++requestCount;
+    const found = [];
+    let more = false;
+    requests.set(request, { peek: chunk => {
+      found.push(...chunk);
+      if (more || (found.length < INSIDE_MOST && wanted())) return;
+      more = true;
+      api.cancelList(request).catch(() => {});
+    } });
+    try {
+      await api.list(request, path);
+      await listedEnd(request);
+    } finally { requests.delete(request); }
+    return { items: M.visibleEntries(found, { hidden: prefs.hidden, sort: prefs.sort }), more };
+  }
   /** What the panel shows for what's chosen in `tab` (preview.js show). */
   function subjectOf(tab) {
     const items = tab ? selectedEntries(tab) : [];
     if (!items.length || !itemsHere(tab)) {
       const drive = driveHere(tab);
-      if (drive) return { key: `drive:${M.keyOf(drive.location.path)}`, kind: 'drive', title: drive.label, path: drive.location.path, icon: drive.icon };
+      if (drive) return { key: `drive:${M.keyOf(drive.location.path)}`, kind: 'drive', name: drive.label, path: drive.location.path };
       const title = tab ? locationLabel(tab.location) : '';
-      return { key: `none:${tab?.id}:${title}`, kind: 'none', title, icon: tab ? tabIcon(tab.location) : '' };
+      const trashed = items.length > 0; // (what's in the Trash isn't read)
+      return { key: `none:${tab?.id}:${title}:${trashed}`, kind: 'none', trashed };
     }
     if (items.length > 1) {
-      const bytes = items.reduce((sum, item) => sum + (M.isFolder(item) ? 0 : item.size || 0), 0);
-      return { key: `many:${items.map(M.itemKey).join('\0')}`, kind: 'many', title: `${M.countLabel(items.length)}`, sub: '', icon: UI.copy, count: items.length, bytes, convert: convertOf(tab, items) };
+      const sizes = selectionSizes(items);
+      return { key: sizes, kind: 'many', count: items.length, size: sizes.size, convert: convertOf(tab, items) };
     }
     const item = items[0];
     const kind = M.isFolder(item) ? 'folder' : M.openRoute(item) === 'viewer' && M.extensionOf(item.name) !== 'svg' ? (M.kindOf(item) === 'video' ? 'video' : 'image')
-      : M.openRoute(item) === 'audio' ? 'audio' : lookable(item) ? 'text' : 'info';
-    const thumb = tab.thumbs.get(M.itemKey(item));
+      : M.openRoute(item) === 'audio' ? 'audio' : isPackage(item) ? 'package' : M.isProgramWithIcon(item) ? 'program' : lookable(item) ? 'text' : 'info';
     return {
-      key: `${kind}:${M.itemKey(item)}:${item.mtime ?? ''}:${item.size ?? ''}`, base: `${tab.id}:${M.itemKey(item)}`, kind, name: item.name, path: pathOf(tab, item),
-      sub: [M.typeLabel(item), M.isFolder(item) ? null : M.formatSize(item.size), M.formatDate(item.mtime)].filter(Boolean).join(' \u00b7 '),
-      icon: kindIcon(M.kindOf(item)), thumb: thumb || null,
+      key: `${kind}:${M.itemKey(item)}:${item.mtime ?? ''}:${item.size ?? ''}:${kind === 'program' ? tab.thumbs.get(M.itemKey(item)) ?? '' : ''}`, base: `${tab.id}:${M.itemKey(item)}`, kind, name: item.name, path: pathOf(tab, item),
+      icon: kindIcon(M.kindOf(item)),
+      wordless: ['archive', 'program', 'font', 'pdf', 'ebook', 'presentation'].includes(M.kindOf(item)), // never text: its size isn't why
+      picture: kind === 'program' ? tab.thumbs.get(M.itemKey(item)) : null, // its own icon, once read
+      // A folder: what's in it, in this tab's order; one pressed, there with it chosen.
+      inside: kind === 'folder' ? wanted => insideOf(pathOf(tab, item), tab, wanted) : null,
+      openInside: child => { go(tab, { kind: 'folder', path: pathOf(tab, item) }, { then: { select: M.itemKey(child) } }); view.focus(); },
       convert: convertOf(tab, items),
-      program: !!item.exec, // a script is shown as text; one that isn't text, its details
-      rows: kind === 'image' || kind === 'video' ? [] : propertyRows(tab, item).filter(([label]) => label !== 'Name'),
     };
   }
   // Asked as the choice changes, a moment after (arrowing down a list shows the one you stop on).
@@ -600,7 +633,7 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
   const trashEntry = item => ({
     name: item.name, id: item.id, kind: item.kind, target: null, size: item.size, mtime: item.deletedAt, hidden: false,
     trash: item.trash, original: item.original, damaged: item.damaged,
-    typeLabel: item.damaged ? 'No record of where it came from' : `From ${M.displayOf(M.parentOf(item.original))}`,
+    typeLabel: item.damaged ? 'No record' : M.displayOf(M.parentOf(item.original)),
     title: item.damaged ? M.displayOf(item.name) : M.displayOf(item.original),
   });
 
@@ -688,13 +721,14 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
       revealKey(tab, then.select);
       if (then.rename) startRename(tab, then.select);
       // A picture or a video opened from elsewhere: in the viewer, filling Files' window (Enter: the screen), over what it showed before.
-      // A song: played in its row (left as it is if it's the one playing).
+      // A song: played in its row (left as it is if it's the one playing). An Atmos package: in the preview, with its button.
       const item = then.view && tab === active ? tab.visible[indexOfKey(tab, then.select)] : null;
       if (item && M.openRoute(item) === 'viewer') {
         viewer?.close();
         if (!await openInViewer(tab, item, { quick: true })) notice('That isn\u2019t an image or a video Atmos can show');
       }
       if (item && M.openRoute(item) === 'audio' && !(song.now?.playing && M.samePath(song.now.path, pathOf(tab, item)))) await playSong(tab, item);
+      if (item && isPackage(item)) setPreview(true);
     }
   }
   /** The index's sizes for the folders in a tab's folder (everything indexed under each), into its entries. */
@@ -848,6 +882,7 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
   // 0.8 s once). The view draws on a frame anyway (view.js).
   api.onChunk((request, entries) => {
     const tab = requests.get(request);
+    if (tab?.peek) { tab.peek(entries); return; } // the panel's (insideOf)
     if (!tab || tab.request !== request || !tab.incoming) return;
     tab.incoming.push(...entries);
     if (tab.keep) return;
@@ -931,7 +966,9 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
     if (!url) return;
     tab.thumbs.set(key, url);
     if (program?.name || program?.version) tab.programs.set(key, program);
-    if (tab === active) view.setThumbs(tab.thumbs, tab.programs);
+    if (tab !== active) return;
+    view.setThumbs(tab.thumbs, tab.programs);
+    if (program && tab.selected.has(key)) schedulePreview();
   }
   api.onThumb((id, where, name, url, program) => {
     const tab = tabs.find(item => item.id === id);
@@ -945,6 +982,7 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
     const searching = tab.location.kind === 'search';
     view.setSort(searching ? tab.searchSort : prefs.sort);
     view.setFolders(searching);
+    view.setHeadings(tab.location.kind === 'trash' ? { modified: 'Deleted', type: 'From' } : {});
     view.setItems(tab.visible, { keepScroll: !resetScroll });
     view.setState({ selected: tab.selected, focus: tab.focus, cut: cutKeys(tab) });
     view.setThumbs(tab.thumbs, tab.programs);
@@ -962,7 +1000,6 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
     markPlace();
     $('[data-act="back"]').disabled = !tab.back.length;
     $('[data-act="forward"]').disabled = !tab.forward.length;
-    $('[data-act="up"]').disabled = !(searching || (tab.location.kind === 'folder' && tab.location.path !== '/'));
     if (!pickRequest) onTitle(locationLabel(tab.location));
   }
   function cutKeys(tab) {
@@ -979,7 +1016,7 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
     const pieces = M.segments(tab.location.path, homePath());
     const searching = tab.location.kind === 'search';
     crumbs.replaceChildren(...pieces.flatMap((piece, index) => {
-      const button = crumb({ label: piece.label, icon: piece.home ? UI.home : piece.root ? UI.root : null }, () => go(tab, { kind: 'folder', path: piece.path }));
+      const button = crumb({ label: piece.label, icon: piece.home ? UI.home : piece.root ? UI.drive : null }, () => go(tab, { kind: 'folder', path: piece.path }));
       if (index === pieces.length - 1 && !searching) button.setAttribute('aria-current', 'page');
       dropZone(button, () => ({ kind: 'folder', path: piece.path, label: piece.label, key: `crumb:${M.keyOf(piece.path)}`, readOnly: index === pieces.length - 1 && !tab.writable && !tab.loading, spring: index === pieces.length - 1 ? null : () => go(tab, { kind: 'folder', path: piece.path }) }));
       if (index === 0) return [button];
@@ -1018,11 +1055,15 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
   }
   // (Said again only when it's different: the same words set again are drawn again.)
   const sayCount = text => { if (countEl.textContent !== text) countEl.textContent = text; };
+  let countTimer, countTurn = 0;
   function drawCount() {
     drawPick();
     schedulePreview();
     const tab = active;
     const chosen = selectedEntries(tab);
+    const sizes = selectionSizes(itemsHere(tab) ? chosen : []);
+    const turn = ++countTurn;
+    clearTimeout(countTimer);
     let text = M.countLabel(tab.visible.length);
     if (tab.location.kind === 'search' && tab.location.fast) {
       const done = tab.loading ? null : tab.lastFast;
@@ -1055,7 +1096,14 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
       return;
     }
     if (tab.visible.length !== tab.entries.length && !tab.loading) text += ` (${(tab.entries.length - tab.visible.length).toLocaleString()} hidden)`;
-    if (chosen.length) {
+    if (chosen.length > 1 && itemsHere(tab) && chosen.some(M.isFolder)) {
+      text = `${chosen.length.toLocaleString()} of ${M.countLabel(tab.visible.length)} selected`;
+      if (sizes.known) text += ` · ${sizes.known}`;
+      else countTimer = setTimeout(async () => {
+        const size = await sizes.size();
+        if (size && turn === countTurn && active === tab && countEl.textContent === text) sayCount(`${text} · ${size}`);
+      }, 90);
+    } else if (chosen.length) {
       const bytes = chosen.reduce((sum, item) => sum + (M.isFolder(item) ? 0 : item.size || 0), 0);
       text = `${chosen.length.toLocaleString()} of ${M.countLabel(tab.visible.length)} selected${bytes ? ` · ${M.formatSize(bytes)}` : ''}`;
     }
@@ -1175,7 +1223,8 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
   }
 
   // ── Notices, dialogs ──────────────────────────────────────────────────────
-  function notice(text, action = null) {
+  /** Said in the status line for a while, or (`stay`) until the next one. */
+  function notice(text, action = null, stay = false) {
     clearTimeout(noticeTimer);
     noticeEl.replaceChildren(document.createTextNode(text));
     if (action) {
@@ -1185,7 +1234,7 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
       button.addEventListener('click', () => { noticeEl.replaceChildren(); action.run(); });
       noticeEl.append(button);
     }
-    noticeTimer = setTimeout(() => noticeEl.replaceChildren(), NOTICE_MS);
+    if (!stay) noticeTimer = setTimeout(() => noticeEl.replaceChildren(), NOTICE_MS);
   }
   function failures(results, what) {
     const failed = results.filter(result => !result.ok && result.code !== 'SKIPPED');
@@ -1326,6 +1375,7 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
     }
     if (route === 'viewer' && await api.viewerFirst(pathOf(tab, item)).catch(() => true) && await openInViewer(tab, item)) return true;
     if (route === 'audio') { await playSong(tab, item); return; }
+    if (isPackage(item)) { showItem(tab, item); return; }
     await openWithApp(tab, item);
   }
 
@@ -1335,6 +1385,7 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
     try { result = await api.open(pathOf(tab, item)); } catch (error) { notice(M.errorText(error.code)); return false; }
     if (result.folder) { go(tab, { kind: 'folder', path: result.folder }); return true; }
     if (result.ok) return true;
+    if (result.why === 'appimage') return runAppImage(tab, item, result);
     if (result.why === 'program' || result.why === 'script') await programDialog(tab, item, result);
     else if (result.why === 'not-a-file') notice(`\u201c${M.displayOf(item.name)}\u201d isn\u2019t a file an app can open`);
     else if (result.code === 'ENOAPP' || result.why === 'unknown') {
@@ -1345,6 +1396,20 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
     }
     else notice(M.errorText(result.code));
     return false;
+  }
+
+  /** An AppImage, asked about once; the same file again just runs. Resolves whether it was started. */
+  async function runAppImage(tab, item, { trusted }) {
+    const file = M.displayOf(item.name), name = `\u201c${M.programTitle(file, view.programOf(item)) || file}\u201d`;
+    if (!trusted && await dialog({
+      title: `Run ${name}?`,
+      text: 'It\u2019s a program, and it can do anything you can on this computer. Run it only if you trust where you got it.',
+      rows: propertyRows(tab, item),
+      buttons: [{ id: 'cancel', label: 'Cancel' }, { id: 'run', label: 'Run', primary: true }],
+    }) !== 'run') return false;
+    try { await api.runAppImage(pathOf(tab, item), !trusted); } catch (error) { notice(M.errorText(error.code)); return false; }
+    notice(`Starting ${name}\u2026`);
+    return true;
   }
 
   async function programDialog(tab, item, result) {
@@ -1369,6 +1434,14 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
   // ── The text look (text.js): a text file's content in the window, to read and change ──
   const lookable = item => !M.isFolder(item) && (item.kind === 'file' || (item.kind === 'link' && item.target === 'file'))
     && !['viewer', 'audio'].includes(M.openRoute(item));
+  /** A .atmos file, where this Atmos installs them (the preview's button). */
+  const isPackage = item => !pick && M.openRoute(item) === 'package' && !!api.packageLook;
+  /** `item` chosen, and the preview opened for it. */
+  function showItem(tab, item) {
+    const key = M.itemKey(item);
+    if (tab === active && !(tab.selected.size === 1 && tab.selected.has(key))) select(tab, new Set([key]), key);
+    setPreview(true);
+  }
   /**
    * `item` shown as text, in the preview panel (opened for it): resolves whether something was shown or said
    * (`quiet`: not text says nothing, false). `focus`: its text takes the keys (Look inside), else the list keeps them.
@@ -1383,9 +1456,7 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
       notice(error.code === 'ENOTTEXT' ? `\u201c${name}\u201d isn\u2019t text` : error.code === 'ETOOBIG' ? `\u201c${name}\u201d is too big to show here (2 MB at most)` : M.errorText(error.code));
       return true;
     }
-    const key = M.itemKey(item);
-    if (tab === active && !(tab.selected.size === 1 && tab.selected.has(key))) select(tab, new Set([key]), key);
-    setPreview(true);
+    showItem(tab, item);
     await preview.show(subjectOf(tab));
     if (focus) preview.focus();
     return true;
@@ -1512,6 +1583,7 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
     const path = pathOf(tab, item);
     const list = found || await api.appsFor(path).catch(error => ({ apps: [], error: error.code }));
     if (list.blocked === 'program' || list.blocked === 'script') { await programDialog(tab, item, { why: list.blocked, type: list.type }); return; }
+    if (list.blocked === 'appimage') { await openWithApp(tab, item); return; }
     const rows = [];
     if (M.openRoute(item) === 'viewer') rows.push(row(list.apps?.some(app => app.default) ? 'Atmos Viewer' : 'Atmos Viewer (default)', UI.eye, () => openInViewer(tab, item).then(shown => { if (!shown) notice('That isn\u2019t an image or a video Atmos can show'); })));
     if (lookable(item)) rows.push(row('Atmos Files (as text)', UI.eye, () => lookInside(tab, item)));
@@ -1618,11 +1690,31 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
     if (tab.location.kind === 'search') void load(tab, { keep: true });
   }
   // What went to the Trash, said (with Undo): Delete's and a drop's.
-  function trashed(results, name = null) {
+  async function trashed(results, name = null) {
+    const full = results.filter(result => !result.ok && (result.code === 'ENOSPC' || result.code === 'EDQUOT'));
+    if (full.length) { await eraseInstead(full, results.some(result => result.ok)); return; }
     const moved = results.filter(result => result.ok).length;
     const problem = failures(results, 'moved to the Trash');
     if (problem) notice(problem, moved ? { label: 'Undo', run: undo } : null);
     else notice(moved === 1 && name !== null ? `“${M.displayOf(name)}” moved to the Trash` : `${M.countLabel(moved)} moved to the Trash`, { label: 'Undo', run: undo });
+  }
+
+  /** A full disk: the Trash has no room to note where a thing came from, so what makes room is deleting for good, asked first. */
+  async function eraseInstead(full, someMoved) {
+    const name = full.length === 1 ? `“${M.displayOf(full[0].path).split('/').pop()}”` : null;
+    const choice = await dialog({
+      title: name ? `Delete ${name} permanently?` : `Delete ${M.countLabel(full.length)} permanently?`,
+      text: `The disk is full, so the Trash can’t take ${name ? 'it. Deleting it' : 'them. Deleting them'} frees the space, and can’t be undone.`,
+      buttons: [{ id: 'cancel', label: 'Cancel', primary: true }, { id: 'erase', label: 'Delete permanently', danger: true }],
+    });
+    const undoable = someMoved ? { label: 'Undo', run: undo } : null;
+    if (choice !== 'erase') { if (someMoved) notice('The rest moved to the Trash', undoable); return; }
+    let results;
+    try { results = await api.eraseRefused(); } catch (error) { notice(M.errorText(error.code)); return; }
+    const gone = results.filter(result => result.ok).length;
+    notice(failures(results, 'deleted') || (name ? `${name} deleted permanently` : `${M.countLabel(gone)} deleted permanently`), undoable);
+    for (const tab of tabs) void load(tab, { keep: true });
+    void loadPlaces();
   }
 
   async function restore(tab) { await restoreItems(tab, selectedEntries(tab)); }
@@ -1772,7 +1864,7 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
     drawTransfer();
     const done = results.filter(result => result.ok).length;
     const cancelled = results.some(result => result.code === 'ECANCELED');
-    const problem = cancelled ? 'Cancelled: what was being copied went to the Trash' : failures(results, how === 'move' ? 'moved' : 'copied');
+    const problem = cancelled ? 'Cancelled: nothing half copied was left there' : failures(results, how === 'move' ? 'moved' : 'copied');
     notice(problem || `${M.countLabel(done)} ${how === 'move' ? 'moved' : 'copied'}`, done ? { label: 'Undo', run: undo } : null);
     // Every tab showing where they went (what's new chosen) or where they came from.
     const made = results.filter(result => result.ok && M.samePath(M.parentOf(result.to), where)).map(result => M.keyOf(M.baseOf(result.to)));
@@ -1787,10 +1879,12 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
     if (!transfer || transfer.plan !== plan) return;
     transfer.done = Number(progress.done) || 0;
     transfer.total = Number(progress.total) || 0;
+    transfer.finishing = progress.finishing === true;
     drawTransfer();
   });
   function drawTransfer() {
     transferEl.hidden = !transfer && !tool;
+    transferEl.querySelector('.files-transfer-cancel').hidden = !!transfer?.finishing; // copied: the drive is only writing it
     if (!transfer && tool) {
       const step = tool.count > 1 ? ` ${tool.index + 1} of ${tool.count}` : '';
       transferEl.querySelector('.files-transfer-label').textContent = `${tool.label}${step}${tool.fraction !== null ? ` \u00b7 ${Math.round(tool.fraction * 100)}%` : '\u2026'}`;
@@ -1798,7 +1892,7 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
       return;
     }
     if (!transfer) return;
-    transferEl.querySelector('.files-transfer-label').textContent = transfer.total ? `${transfer.label} · ${M.formatSize(transfer.done)} of ${M.formatSize(transfer.total)}` : transfer.label;
+    transferEl.querySelector('.files-transfer-label').textContent = transfer.finishing ? 'Finishing writing\u2026 leave the drive in' : transfer.total ? `${transfer.label} · ${M.formatSize(transfer.done)} of ${M.formatSize(transfer.total)}` : transfer.label;
     transferEl.querySelector('i').style.width = `${transfer.total ? Math.round((100 * transfer.done) / transfer.total) : 0}%`;
   }
   transferEl.querySelector('.files-transfer-cancel').addEventListener('click', () => { (transfer || !tool ? api.cancel() : api.cancelTool()).catch(() => {}); });
@@ -2231,7 +2325,7 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
     return [
       { label: 'Show hidden files', checked: prefs.hidden, run: value => setHidden(value) },
       ...(indexState && api.setIndex ? [option('Index my files', 'on')] : []),
-      ...(on ? [option('Fast name search', 'fts'), option('Index hidden folders', 'hidden'), option('Index code projects', 'includeRepos')] : []),
+      ...(on ? [option('Index hidden folders', 'hidden'), option('Index code projects', 'includeRepos')] : []),
     ];
   }
   async function changeIndex(change) {
@@ -2252,15 +2346,12 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
     if (place.location.kind === 'trash' && !pickRequest) rows.push(separator, row('Empty Trash\u2026', UI.trash, () => emptyTrash(), { tone: 'danger' }));
     if (place.id === 'drive') rows.push(separator, ...(place.removable ? [row('Eject', UI.eject, () => ejectDrive(place))] : []), row('Unmount', UI.eject, () => unmountDrive(place)));
     if (place.bookmark) {
-      const move = step => async () => { try { await api.moveBookmark(place.bookmark.path, step); await loadPlaces(); } catch (error) { notice(M.errorText(error.code)); } };
       rows.push(separator,
         row('Rename\u2026', UI.rename, async () => {
           const answer = await dialog({ title: 'Rename place', input: { value: place.label, label: 'Name' }, buttons: [{ id: 'cancel', label: 'Cancel' }, { id: 'ok', label: 'Rename', primary: true }] });
           if (answer?.id !== 'ok') return;
           try { await api.renameBookmark(place.bookmark.path, answer.value.trim()); await loadPlaces(); } catch (error) { notice(M.errorText(error.code)); }
         }),
-        ...(place.first ? [] : [row('Move up', UI.up, move(-1))]),
-        ...(place.last ? [] : [row('Move down', UI.down, move(1))]),
         row('Remove from Places', UI.close, async () => {
           try { await api.unbookmark(place.bookmark.path); await loadPlaces(); } catch (error) { notice(M.errorText(error.code)); }
         }));
@@ -2334,7 +2425,8 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
   }
   bar.addEventListener('keydown', event => {
     event.stopPropagation();
-    const ctrl = event.ctrlKey || event.metaKey, lower = event.key.toLowerCase();
+    if (event.metaKey) return;
+    const ctrl = event.ctrlKey, lower = event.key.toLowerCase();
     if (ctrl && lower === 'f' && event.shiftKey) { event.preventDefault(); setSubfolders(!(active.subfolders || active.location.kind === 'search')); return; }
     if (ctrl && lower === 'f') { event.preventDefault(); editSearch(); return; }
     if (ctrl && lower === 'l') { event.preventDefault(); editPath(); return; }
@@ -2371,18 +2463,28 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
     if (!button) return;
     if (button.dataset.act === 'back') back(active);
     else if (button.dataset.act === 'forward') forward(active);
-    else if (button.dataset.act === 'up') up(active);
     else if (button.dataset.act === 'preview') setPreview(!preview.open);
     else if (button.dataset.act === 'search') editSearch();
     else if (button.dataset.act === 'subfolders') setSubfolders(!(active.subfolders || active.location.kind === 'search'));
   });
   // The mouse's own back and forward buttons.
-  // The window closing with a text's changes not saved: asked first, then closed (panel-window-host.cjs lets it wait).
+  // The window closing with a text's changes not saved, or a copy going: asked first, then closed (panel-window-host.cjs lets it wait).
+  let leaving = null; // being asked, or 'yes'
   window.addEventListener('beforeunload', event => {
-    if (!preview.dirty) return;
+    if (leaving === 'yes' || !(preview.dirty || transfer || tool)) return;
     event.preventDefault();
-    void preview.settle().then(gone => { if (gone) closeWindow(); });
+    leaving ??= mayGo().catch(() => false).then(goes => { leaving = goes ? 'yes' : null; if (goes) closeWindow(); });
   });
+  async function mayGo() {
+    if (!await preview.settle()) return false;
+    if (!transfer && !tool) return true;
+    const choice = await dialog({
+      title: transfer ? `Still ${transfer.label.charAt(0).toLowerCase()}${transfer.label.slice(1)}` : 'Still working on something',
+      text: 'Closing Files stops it. What isn\u2019t finished is left out.',
+      buttons: [{ id: 'stop', label: 'Stop and close', danger: true }, { id: 'stay', label: 'Keep going', primary: true }],
+    });
+    return choice === 'stop';
+  }
   root.addEventListener('mouseup', event => {
     if (event.button === 3) { event.preventDefault(); back(active); }
     if (event.button === 4) { event.preventDefault(); forward(active); }
@@ -2390,9 +2492,10 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
 
   // ── Keys ──────────────────────────────────────────────────────────────────
   root.addEventListener('keydown', event => {
-    if (!active || event.defaultPrevented) return;
+    // With Super it's the desktop's, or nothing.
+    if (!active || event.defaultPrevented || event.metaKey) return;
     const tab = active;
-    const ctrl = event.ctrlKey || event.metaKey;
+    const ctrl = event.ctrlKey;
     const key = event.key;
     const run = action => { event.preventDefault(); action(); };
     if (event.target.closest?.('input, textarea')) return;
@@ -2614,7 +2717,7 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
   // ── Start ─────────────────────────────────────────────────────────────────
   async function start() {
     try { prefs = { ...prefs, ...await api.prefs() }; } catch { /* the defaults */ }
-    if (prefs.list) { view.setRowSize(prefs.list.row); view.setColumnWidths(prefs.list.columns); }
+    if (prefs.list) view.setRowSize(prefs.list.row);
     if (pick && !await startPick()) return;
     if (!pick && prefs.preview) {
       $('.files-main').style.setProperty('--files-preview-width', `${prefs.preview.width || 380}px`);

@@ -88,7 +88,7 @@ test('HTML: tags, attributes, values, comments; the code in a script and a style
 
 test("Atmos's own files: read to the end with nothing left open, pieces in order, quickly", async () => {
   const core = path.join(__dirname, '..', '..');
-  for (const name of ['main.js', 'preload.js', 'system/files/files-app.js', 'system/files/code.js', 'js/core/settings-menu.js', 'system/files/files.css', 'js/sdk/atmos-sdk.js', 'index.html', 'background.html', 'panel.html']) {
+  for (const name of ['main.js', 'preload.js', 'system/files/files-app.js', 'system/files/code.js', 'settings/settings-menu.js', 'system/files/files.css', 'sdk/atmos-sdk.js', 'index.html', 'background.html', 'panel.html']) {
     const text = fs.readFileSync(path.join(core, name), 'utf8');
     const { languageOf, lexLine } = await page();
     const language = languageOf(name, text);
@@ -103,9 +103,17 @@ test("Atmos's own files: read to the end with nothing left open, pieces in order
     assert.deepEqual(open, [], `${name} left something open`);
     assert.ok(Number(process.hrtime.bigint() - from) / 1e6 < 3000, name);
   }
-  const { outline } = await read('main.js', fs.readFileSync(path.join(core, 'main.js'), 'utf8'));
-  assert.ok(outline.filter(e => e.kind === 'section').length > 20);
-  assert.ok(outline.filter(e => e.kind === 'function').length > 100);
+  // main.js and the parts moved out of it: their sections and functions found.
+  let sections = 0, functions = 0;
+  for (const name of ['main.js', ...fs.readdirSync(path.join(core, 'system'), { recursive: true }).filter(name => name.endsWith('-main.cjs')).map(name => `system/${name}`)]) {
+    const { outline } = await read(name, fs.readFileSync(path.join(core, name), 'utf8'));
+    sections += outline.filter(e => e.kind === 'section').length;
+    const found = outline.filter(e => e.kind === 'function').length;
+    assert.ok(found > 0, name);
+    functions += found;
+  }
+  assert.ok(sections > 20, String(sections));
+  assert.ok(functions > 100, String(functions));
 });
 
 test("Files' scrollbars are Atmos's: scrollbar-width would bring back Chromium's grey ones (none hides them, which is fine)", () => {

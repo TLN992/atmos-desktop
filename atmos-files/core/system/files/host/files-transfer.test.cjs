@@ -18,18 +18,18 @@ const tempDir = (...args) => { const dir = fs.mkdtempSync(...args); temps.push(d
 const owner = { key: 1 };
 const hasXattr = (() => { try { execFileSync('setfattr', ['--version'], { stdio: 'ignore' }); return true; } catch { return false; } })();
 
-function setup({ fsp = fs.promises, spawnFn = spawn, procIo = () => null } = {}) {
+function setup({ fsp = fs.promises, spawnFn = spawn, procIo = () => null, flush = undefined } = {}) {
   const root = fs.realpathSync(tempDir(path.join(os.tmpdir(), 'atmos-files-transfer-')));
   const home = path.join(root, 'home');
   fs.mkdirSync(path.join(home, 'src'), { recursive: true });
   fs.mkdirSync(path.join(home, 'dest'));
   const policy = P.createPolicy({ writable: [P.fromBuffer(Buffer.from(home))] });
   const trash = createTrash({ fsp: fs.promises, uid: process.getuid(), dataHome: path.join(home, '.local', 'share'), mountOf: () => null });
-  const transfers = createTransfers({ fsp, spawn: spawnFn, policy, paths: P, trash, procIo });
+  const transfers = createTransfers({ fsp, spawn: spawnFn, policy, paths: P, trash, procIo, flush });
   return { root, home, src: path.join(home, 'src'), dest: path.join(home, 'dest'), transfers, trash };
 }
 
-test('numbered names: before the extension for a file, at the end for a folder or a dotfile', () => {
+test('numbered names: before the plugin for a file, at the end for a folder or a dotfile', () => {
   assert.equal(numbered('photo.jpg', 2, false), 'photo (2).jpg');
   assert.equal(numbered('archive.tar.gz', 3, false), 'archive.tar (3).gz');
   assert.equal(numbered('my.folder', 2, true), 'my.folder (2)');
@@ -187,7 +187,40 @@ test('move to another drive: copied, then the original to the Trash', async () =
   assert.equal(fs.readFileSync(path.join(item.trashed.trash, 'files', item.trashed.name), 'utf8'), 'film');
 });
 
-test('cancel: cp stopped (by its own handle), and what it made goes to the Trash', async () => {
+test('to a drive that can be pulled out: done only once it\'s written; pulled before, it\'s said and a move keeps its original', async () => {
+  let destDir = null, pulled = false;
+  const fsp = { ...fs.promises, stat: async (where, ...rest) => {
+    const stat = await fs.promises.stat(where, ...rest);
+    return Buffer.from(where).toString() === destDir ? { ...stat, dev: stat.dev + 1, isDirectory: () => true } : stat;
+  } };
+  let original = null, waited = 0;
+  const flush = async (into, begun) => {
+    begun();
+    waited++;
+    assert.equal(into, destDir);
+    assert.ok(fs.existsSync(original), 'the original is still there while the drive writes');
+    if (pulled) throw Object.assign(new Error('gone'), { code: 'EUNWRITTEN' });
+  };
+  const { src, dest, transfers } = setup({ fsp, flush });
+  destDir = dest;
+  original = path.join(src, 'film.mkv');
+  fs.writeFileSync(original, 'film');
+  pulled = true;
+  const lost = await transfers.run(owner, (await transfers.plan(owner, [original], dest, 'move')).id);
+  assert.deepEqual([lost.results[0].ok, lost.results[0].code], [false, 'EUNWRITTEN']);
+  assert.equal(fs.readFileSync(original, 'utf8'), 'film', 'kept');
+  fs.rmSync(path.join(dest, 'film.mkv'));
+  pulled = false;
+  const said = [];
+  const good = await transfers.run(owner, (await transfers.plan(owner, [original], dest, 'move')).id, {}, progress => said.push(progress));
+  assert.equal(good.results[0].ok, true);
+  assert.equal(said.at(-1).finishing, true);
+  assert.ok(!fs.existsSync(original), 'to the Trash, once it\'s written');
+  assert.equal(good.journal.items[0].kind, 'move-across');
+  assert.equal(waited, 2);
+});
+
+test('cancel: cp stopped (by its own handle), and nothing half made is left', async () => {
   let child = null;
   const fakeSpawn = (file, args) => {
     assert.equal(file, 'cp');
@@ -195,10 +228,11 @@ test('cancel: cp stopped (by its own handle), and what it made goes to the Trash
     child = new EventEmitter();
     child.pid = 4242;
     child.kill = signal => { child.killed = signal; setImmediate(() => child.emit('close', null)); };
+    assert.match(path.basename(args[6]), /^\.atmos-copy-[0-9a-f]+\.part$/, 'never under the real name while it\u2019s made');
     fs.writeFileSync(args[6], 'half');
     return child;
   };
-  const { src, dest, transfers, home } = setup({ spawnFn: fakeSpawn });
+  const { src, dest, transfers } = setup({ spawnFn: fakeSpawn });
   fs.writeFileSync(path.join(src, 'big.iso'), 'whole');
   const plan = await transfers.plan(owner, [path.join(src, 'big.iso')], dest, 'copy');
   const running = transfers.run(owner, plan.id);
@@ -207,8 +241,7 @@ test('cancel: cp stopped (by its own handle), and what it made goes to the Trash
   const { results } = await running;
   assert.equal(child.killed, 'SIGTERM');
   assert.deepEqual(results.map(({ ok, code }) => [ok, code]), [[false, 'ECANCELED']]);
-  assert.ok(!fs.existsSync(path.join(dest, 'big.iso')));
-  assert.equal(fs.readFileSync(path.join(home, '.local', 'share', 'Trash', 'files', 'big.iso'), 'utf8'), 'half');
+  assert.deepEqual(fs.readdirSync(dest), []);
   assert.equal(fs.readFileSync(path.join(src, 'big.iso'), 'utf8'), 'whole');
 });
 
@@ -235,21 +268,48 @@ test('a move takes only what Files may change; a copy may read from anywhere it 
   await assert.rejects(transfers.plan(owner, [path.join(dest, 'outside.txt')], root, 'copy'), { code: 'EACCES' });
 });
 
-test('a replace whose copy fails half way: undo clears the half made and puts back what was there', async () => {
-  const { undoEntry } = require('./files-journal.cjs');
-  const failing = (file, args) => {
-    const child = new EventEmitter();
-    child.pid = 4242;
-    fs.writeFileSync(args.at(-1), 'ha');
-    setImmediate(() => child.emit('close', 1));
-    return child;
-  };
-  const { src, dest, transfers, trash } = setup({ spawnFn: failing });
-  fs.writeFileSync(path.join(src, 'a'), 'half of this');
+/** A cp that makes `make(to)` and ends with status 1. */
+const failingCp = make => (file, args) => {
+  const child = new EventEmitter();
+  child.pid = 4242;
+  make(args.at(-1));
+  setImmediate(() => child.emit('close', 1));
+  return child;
+};
+
+test('a file whose copy fails half way: nothing left of it, and what it would replace never moved', async () => {
+  const { src, dest, transfers } = setup({ spawnFn: failingCp(to => fs.writeFileSync(to, 'ha')) });
+  for (const name of ['a', 'b']) fs.writeFileSync(path.join(src, name), 'half of this');
   fs.writeFileSync(path.join(dest, 'a'), 'old');
-  const plan = await transfers.plan(owner, [path.join(src, 'a')], dest, 'copy');
+  const plan = await transfers.plan(owner, [path.join(src, 'a'), path.join(src, 'b')], dest, 'copy');
   const { results, journal } = await transfers.run(owner, plan.id, { all: 'replace' });
-  assert.deepEqual([results[0].ok, results[0].code, results[0].partial], [false, 'ECOPY', true]);
+  assert.deepEqual(results.map(({ ok, code, partial }) => [ok, code, partial]), [[false, 'ECOPY', false], [false, 'ECOPY', false]]);
+  assert.deepEqual(fs.readdirSync(dest), ['a']);
+  assert.equal(fs.readFileSync(path.join(dest, 'a'), 'utf8'), 'old');
+  assert.equal(journal, null);
+});
+
+test('a full disk is said as that', async () => {
+  const fsp = { ...fs.promises, statfs: async () => ({ bavail: 0, bsize: 4096 }) };
+  const { src, dest, transfers } = setup({ fsp, spawnFn: failingCp(to => fs.writeFileSync(to, 'ha')) });
+  fs.writeFileSync(path.join(src, 'a'), 'half of this');
+  const plan = await transfers.plan(owner, [path.join(src, 'a')], dest, 'copy');
+  assert.equal((await transfers.run(owner, plan.id)).results[0].code, 'ENOSPC');
+  assert.deepEqual(fs.readdirSync(dest), []);
+});
+
+test('a folder with a file cp can\'t read: the rest kept as "(incomplete)", a move\'s original untouched, undo clears it', { skip: process.getuid() === 0 && 'root reads everything' }, async () => {
+  const { undoEntry } = require('./files-journal.cjs');
+  const { src, dest, transfers, trash } = setup();
+  const album = path.join(src, 'album');
+  fs.mkdirSync(album);
+  fs.writeFileSync(path.join(album, 'one'), '1');
+  fs.writeFileSync(path.join(album, 'locked'), '2', { mode: 0 });
+  const plan = await transfers.plan(owner, [album], dest, 'copy');
+  const { results, journal } = await transfers.run(owner, plan.id);
+  assert.deepEqual([results[0].ok, results[0].code, results[0].partial, results[0].to], [false, 'EPARTIAL', true, path.join(dest, 'album (incomplete)')]);
+  assert.deepEqual(fs.readdirSync(dest), ['album (incomplete)']);
+  assert.equal(fs.readFileSync(path.join(dest, 'album (incomplete)', 'one'), 'utf8'), '1');
   const undone = await undoEntry(journal, {
     idOf: async where => (fs.existsSync(where) ? P.identity(fs.lstatSync(where)) : null),
     rename: async () => {}, mayChange: () => true,
@@ -257,20 +317,41 @@ test('a replace whose copy fails half way: undo clears the half made and puts ba
     restore: (...args) => trash.restore(...args),
   });
   assert.deepEqual(undone.failed, []);
-  assert.equal(fs.readFileSync(path.join(dest, 'a'), 'utf8'), 'old');
+  assert.deepEqual(fs.readdirSync(dest), []);
 });
 
-test('cancelled before cp has begun: nothing is copied, and undo has what was replaced', async () => {
+test('every byte copied but not its date or permissions: the copy stays, under its name, and it\'s said', async () => {
+  const { src, dest, transfers } = setup({ spawnFn: failingCp(to => fs.writeFileSync(to, 'whole')) });
+  fs.writeFileSync(path.join(src, 'a'), 'whole');
+  const plan = await transfers.plan(owner, [path.join(src, 'a')], dest, 'copy');
+  const { results, journal } = await transfers.run(owner, plan.id);
+  assert.deepEqual([results[0].ok, results[0].code], [false, 'EBARE']);
+  assert.deepEqual(fs.readdirSync(dest), ['a']);
+  assert.equal(journal.items[0].kind, 'copy');
+});
+
+test('something of that name made while it was copied is left alone: the copy goes beside it', async () => {
+  let taken = null;
+  const { src, dest, transfers } = setup({ spawnFn: (...args) => { fs.writeFileSync(taken, 'theirs'); return spawn(...args); } });
+  taken = path.join(dest, 'a.txt');
+  fs.writeFileSync(path.join(src, 'a.txt'), 'mine');
+  const plan = await transfers.plan(owner, [path.join(src, 'a.txt')], dest, 'copy');
+  const { results } = await transfers.run(owner, plan.id);
+  assert.deepEqual([results[0].ok, results[0].to], [true, path.join(dest, 'a (2).txt')]);
+  assert.equal(fs.readFileSync(taken, 'utf8'), 'theirs');
+});
+
+test('cancelled before cp has begun: nothing is copied, and what it would replace stays', async () => {
   let spawned = 0;
-  const { src, dest, transfers, trash } = setup({ spawnFn: (...args) => { spawned++; return spawn(...args); } });
+  const { src, dest, transfers } = setup({ spawnFn: (...args) => { spawned++; return spawn(...args); } });
   fs.writeFileSync(path.join(src, 'a'), 'new');
   fs.writeFileSync(path.join(dest, 'a'), 'old');
   const plan = await transfers.plan(owner, [path.join(src, 'a')], dest, 'copy');
-  const toTrash = trash.trash;
-  trash.trash = async (...args) => { const moved = await toTrash(...args); transfers.cancel(owner); return moved; };
-  const { results, journal } = await transfers.run(owner, plan.id, { all: 'replace' });
-  assert.deepEqual([results[0].ok, results[0].code, spawned], [false, 'ECANCELED', 0]);
-  assert.equal(journal.items[0].kind, 'replaced');
+  const running = transfers.run(owner, plan.id, { all: 'replace' });
+  transfers.cancel(owner);
+  const { results, journal } = await running;
+  assert.deepEqual([results[0].ok, results[0].code, spawned, journal], [false, 'ECANCELED', 0, null]);
+  assert.equal(fs.readFileSync(path.join(dest, 'a'), 'utf8'), 'old');
 });
 
 test('a long name numbered is cut between characters, so its copy can be made', async () => {

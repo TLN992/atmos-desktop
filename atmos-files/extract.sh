@@ -2,7 +2,7 @@
 # Copies Atmos Files (and the few Atmos Core modules it imports) out of Atmos
 # into ./core, byte for byte and in the same layout, so every relative
 # require/import in it still resolves, then applies this port's patches
-# (./patches/*.patch, in order: NixOS programs, terminal, app links). Run it
+# (./patches/*.patch, in order: NixOS programs, terminal, app links, AppImages). Run it
 # again to take a newer Atmos: nothing under ./core is edited by hand (a change
 # to it is a patch); the standalone glue is all in ./app.
 #
@@ -39,21 +39,23 @@ FILES_DIR=core/system/files
 # What Files imports from the rest of Atmos Core.
 DEPS=(
   # renderer (files-app.js)
-  core/js/core/context-menu.js          # menus
-  core/js/core/context-menu-registry.js #   its imports
-  core/js/core/shortcuts.js
-  core/js/core/keymap.mjs
-  core/js/core/menu-position.js
-  core/js/sdk/tab-drag.js               # tabs dragged along the strip
+  core/shared/context-menu.js           # menus
+  core/shared/context-menu-registry.js  #   its imports
+  core/shared/menu-position.js
+  core/keys/shortcuts.js
+  core/keys/keymap.mjs
+  core/sdk/tab-drag.js                  # tabs dragged along the strip, places in the sidebar
+  core/sdk/LICENSE                      #   the MIT licence that folder is under (NOTICE)
   core/css/context-menu.css
   # main process (host/*.cjs)
-  core/js/core/system-bin.cjs           # gio, ffmpeg, bwrap… found in the system's folders, never PATH
-  core/js/core/wallpaper-source.cjs     # files-host: what may be a wallpaper (sizes, kinds)
-  core/js/core/json-files.cjs           # files-prefs: atomic JSON
-  core/js/core/desktop-entries.cjs      # the Applications place (installed apps)
-  core/js/core/desktop-entries.test.cjs #   its tests (patches/03 adds NixOS's links to them)
-  core/js/core/hypr.cjs                 #   its DESKTOP_ID (pure; nothing in it runs)
-  core/js/core/session-control.cjs      # files-handler.test.cjs only
+  core/system/clean-start.cjs           # programs started with none of the app's open files (app/main.cjs, the sandbox)
+  core/system/computer/system-bin.cjs   # gio, ffmpeg, bwrap… found in the system's folders, never PATH
+  core/system/appearance/wallpaper-source.cjs # files-host: what may be a wallpaper (sizes, kinds)
+  core/system/state/json-files.cjs      # files-prefs, files-appimages: atomic JSON
+  core/system/apps/desktop-entries.cjs  # the Applications place (installed apps)
+  core/system/apps/desktop-entries.test.cjs # its tests (patches/03 adds NixOS's links to them)
+  core/system/windows/hypr.cjs          #   its DESKTOP_ID (pure; nothing in it runs)
+  core/system/command/session-control.cjs # files-open-folder.test.cjs only
   core/assets/atmos-mark.png            # the drag icon's fallback
   core/assets/icon-linux.png            # the app icon: Atmos's logo, as Atmos gives its own windows (main.js WINDOW_ICON)
 )

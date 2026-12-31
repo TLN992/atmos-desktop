@@ -11,8 +11,6 @@ const ui = body => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" s
 export const UI = Object.freeze({
   back: ui('<path d="M15 5l-7 7 7 7"/>'),
   forward: ui('<path d="M9 5l7 7-7 7"/>'),
-  up: ui('<path d="M12 19V5M5 12l7-7 7 7"/>'),
-  down: ui('<path d="M12 5v14M5 12l7 7 7-7"/>'),
   refresh: ui('<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/>'),
   search: ui('<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.3-4.3"/>'),
   subfolders: ui('<path d="M4 4v12.5a1.5 1.5 0 0 0 1.5 1.5H10M4 9h6"/><rect x="11.5" y="6.5" width="8.5" height="5" rx="1.3"/><rect x="11.5" y="15.5" width="8.5" height="5" rx="1.3"/>'),
@@ -35,7 +33,6 @@ export const UI = Object.freeze({
   // Eject: a triangle over a bar (a removable drive, safe to pull out).
   eject: ui('<path d="M12 5.5 5.5 13h13z"/><path d="M5.5 17.5h13"/>'),
   usb: ui('<path d="M9 3h6v6H9zM7 9h10v9a3 3 0 0 1-3 3h-4a3 3 0 0 1-3-3z"/><path d="M11 5.5h.01M13 5.5h.01"/>'),
-  root: ui('<ellipse cx="12" cy="6" rx="7.5" ry="2.8"/><path d="M4.5 6v12c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8V6M4.5 12c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8"/>'),
   star: ui('<path d="M12 3.8l2.5 5.2 5.7.8-4.1 4 1 5.7-5.1-2.7-5.1 2.7 1-5.7-4.1-4 5.7-.8z"/>'),
   starred: ui('<path fill="currentColor" d="M12 3.8l2.5 5.2 5.7.8-4.1 4 1 5.7-5.1-2.7-5.1 2.7 1-5.7-4.1-4 5.7-.8z"/>'),
   // An archive: a box with a zip down its middle (Compress to ZIP).
@@ -45,6 +42,9 @@ export const UI = Object.freeze({
   // Duplicate: two sheets, a plus on the front one.
   duplicate: ui('<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5.5A1.5 1.5 0 0 0 14.5 4h-9A1.5 1.5 0 0 0 4 5.5v9A1.5 1.5 0 0 0 5.5 16H8"/><path d="M14 11v6M11 14h6"/>'),
   // The preview panel: a window with its right part set off.
+  // A text's own two: read formatted (an open book), and its outline (a list, its parts set in).
+  formatted: ui('<path d="M12 6.5C10 5 7 4.6 3.5 5v13.2c3.5-.4 6.5 0 8.5 1.5 2-1.5 5-1.9 8.5-1.5V5C17 4.6 14 5 12 6.5zM12 6.5v13.2"/>'),
+  outline: ui('<path d="M4 6h16M9 12h11M9 18h11M4.5 12h.01M4.5 18h.01"/>'),
   preview: ui('<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M14 4.5v15"/><path d="M16.5 8.5h1.5M16.5 11.5h1.5"/>'),
   // A terminal: a window with a prompt.
   terminal: ui('<rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="m7 9 3 3-3 3M12.5 15h4.5"/>'),

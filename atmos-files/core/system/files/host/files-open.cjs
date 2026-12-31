@@ -4,9 +4,12 @@
  * app your desktop says opens its type (`gio open`, the MIME type's default
  * application), never run. Atmos Files never executes anything:
  *
- *   programs   .desktop launchers, executables (ELF), AppImages, Windows
- *              programs, Flatpak bundles, Java archives: not opened; the
- *              window says what it is instead (Properties)
+ *   programs   .desktop launchers, executables (ELF), Windows programs,
+ *              Flatpak bundles, Java archives: not opened; the window says
+ *              what it is instead (Properties)
+ *   AppImages  handed to a registered installer (such as CachyOS Package
+ *              Installer); with none, `why: 'appimage'`: the window asks
+ *              whether to run it (files-appimages.cjs)
  *   scripts    shell, Python, Perl, Ruby…: not opened either (a script's
  *              default app may be a terminal that runs it); "Open as text"
  *              comes with Open with (step 0d)
@@ -43,12 +46,14 @@ const os = require('os');
 const path = require('path');
 const { uriOf } = require('./files-places.cjs');
 // gio from the system's own folders, never PATH (a folder of yours could stand in).
-const { systemBin } = require('../../../js/core/system-bin.cjs');
+const { systemBin } = require('../../computer/system-bin.cjs');
 
+// AppImages are handed to a registered installer (CachyOS Package Installer,
+// say), or run once you've said so (files-appimages.cjs).
+const APPIMAGE_TYPES = new Set(['application/vnd.appimage', 'application/x-iso9660-appimage', 'application/x-appimage']);
 const PROGRAM_TYPES = new Set([
   'application/x-desktop', 'application/x-executable', 'application/x-pie-executable', 'application/x-sharedlib',
   'application/x-elf', 'application/x-core', 'application/x-object',
-  'application/vnd.appimage', 'application/x-iso9660-appimage', 'application/x-appimage',
   'application/x-ms-dos-executable', 'application/x-msdownload', 'application/x-ms-ne-executable', 'application/x-msi',
   'application/x-dosexec', 'application/x-mswinurl',
   'application/x-ms-shortcut', 'application/x-ms-installer', 'application/vnd.microsoft.portable-executable',
@@ -228,6 +233,8 @@ function handlerRuns(exec, depth = 0) {
 function openable(type, stat, hierarchy = NO_HIERARCHY) {
   if (!stat || !stat.isFile()) return { open: false, why: 'not-a-file' };
   if (!type) return { open: false, why: 'unknown' };
+  // A registered installer may open an AppImage; with none, it's asked about (open, below).
+  if (APPIMAGE_TYPES.has(type)) return { open: true };
   const why = neverOpened(type, hierarchy);
   if (why) return { open: false, why };
   if (type === 'application/octet-stream' && (stat.mode & 0o111)) return { open: false, why: 'program' };
@@ -270,6 +277,8 @@ function createOpener({ execFile, spawn, env, entryFor = () => null, execFor = n
     const type = await typeOf(real);
     const allowed = allowedFor(type, stat);
     if (!allowed.open) return { ok: false, type, why: allowed.why };
+    // Only an app registered for AppImages themselves: gio would go on to one for any program.
+    if (APPIMAGE_TYPES.has(type) && !(await mimeApps(type)).registered.some(id => id !== OWN_VIEWER && entryFor(id))) return { ok: false, type, why: 'appimage' };
     if (execFor) {
       const found = await mimeApps(type);
       // Files' own viewer couldn't show it, so it's asking here: the next app for it, never itself again.
@@ -309,6 +318,7 @@ function createOpener({ execFile, spawn, env, entryFor = () => null, execFor = n
       const entry = id !== OWN_VIEWER && entryFor(id); // (Files has its own row for its viewer)
       if (entry && !runsIt(id)) apps.push({ id, name: entry.name, default: id === found.default });
     }
+    if (!apps.length && APPIMAGE_TYPES.has(type)) return { type, apps, blocked: 'appimage' };
     return { type, apps };
   }
 

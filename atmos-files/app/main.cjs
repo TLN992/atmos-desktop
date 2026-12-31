@@ -17,8 +17,8 @@
  *                       outside Hyprland
  *
  * What's Atmos's alone isn't here: setting the wallpaper, a Terminal tab for
- * the package clean-up, Files as the system's file chooser (Atmos's portal)
- * and as the folder handler (atmos-control). Files says so when asked.
+ * the package clean-up, Files as the system's file chooser (Atmos's portal),
+ * and Atmos's plugins (window.js: a .atmos file is a file like any other).
  *
  *   atmos-files [folder|file|file:// URI]...   a tab there (a file: chosen in
  *                                              its folder); a second launch
@@ -30,14 +30,17 @@ const path = require('node:path');
 const fs = require('node:fs');
 const { app, BrowserWindow, clipboard, ClipboardItem, ipcMain, nativeImage, net, protocol, shell, utilityProcess, webContents } = require('electron');
 const { pathToFileURL } = require('node:url');
+// Every program started from here on gets none of the files this app has open, as in Atmos (main.js): an app
+// opened from a drive would keep it from being ejected.
+require('../core/system/clean-start.cjs').startProgramsClean();
 
 // The folder's real path: what's served is checked against it, links and all.
 const ROOT = fs.realpathSync(path.join(__dirname, '..'));
 const CORE = path.join(ROOT, 'core');
 const { createFilesMain } = require('../core/system/files/host/files-main.cjs');
 const { appEnv } = require('../core/system/files/host/files-open.cjs');
-const { createAppCatalog } = require('../core/js/core/desktop-entries.cjs');
-const { findSystemBin } = require('../core/js/core/system-bin.cjs');
+const { createAppCatalog } = require('../core/system/apps/desktop-entries.cjs');
+const { findSystemBin } = require('../core/system/computer/system-bin.cjs');
 
 const SCHEME = 'atmos-files-app';
 const ORIGIN = `${SCHEME}://local/`;

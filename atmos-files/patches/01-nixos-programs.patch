@@ -7,14 +7,17 @@ its sandbox binds the Nix store read-only and finds its programs there.
 - files-sandbox.cjs: prlimit/ionice/bwrap by SYSTEM_PATH; inside, /nix/store
   bound read-only and its program folders on PATH (only where there are any);
   /etc/ld.so.cache bound if it exists (NixOS has none)
+  (prlimit itself through systemBin(): clean-start.cjs starts it by its path)
+- clean-start.cjs: bash through systemBin() (Atmos's is /bin/bash, which NixOS
+  hasn't)
 - files-transfer.cjs: cp by SYSTEM_PATH
 - files-clean.cjs, files-removable.cjs, files-history.cjs, files-main.cjs:
-  du, lsblk, udisksctl, findmnt, git, ionice through systemBin()
+  du, lsblk, udisksctl, findmnt, setpriv, git, ionice through systemBin()
 
 Off NixOS every program resolves as before: systemBin('du') is /usr/bin/du there.
 
---- a/core/js/core/system-bin.cjs
-+++ b/core/js/core/system-bin.cjs
+--- a/core/system/computer/system-bin.cjs
++++ b/core/system/computer/system-bin.cjs
 @@ -21,7 +21,11 @@
   */
  const path = require('path');
@@ -51,17 +54,30 @@ Off NixOS every program resolves as before: systemBin('du') is /usr/bin/du there
 +}
 +
 +module.exports = { SYSTEM_DIRS, OWN_DIRS, SYSTEM_PATH, storeDirs, createSystemBin, findSystemBin: shared.find, systemBin: shared.bin };
+--- a/core/system/clean-start.cjs
++++ b/core/system/clean-start.cjs
+@@ -16,8 +16,9 @@
+ 
+ const fs = require('fs');
+ const path = require('path');
++const { systemBin } = require('./computer/system-bin.cjs');
+ 
+-const BASH = '/bin/bash';
++const BASH = systemBin('bash'); // (NixOS has no /bin/bash)
+ // $0 the program's file, $1 the name it's started by, $2 how many descriptors are its own, then its arguments.
+ // -p: no BASH_ENV read, no functions taken from the environment.
+ const CLOSE_REST = 'for __fd in /proc/$$/fd/*; do __fd=${__fd##*/}; [ "$__fd" -ge "$2" ] 2>/dev/null && exec {__fd}>&-; done; exec -a "$1" "$0" "${@:3}"';
 --- a/core/system/files/host/files-sandbox.cjs
 +++ b/core/system/files/host/files-sandbox.cjs
-@@ -29,6 +29,7 @@
-  * so does Atmos stopping (--die-with-parent).
+@@ -30,6 +30,7 @@
   */
  const os = require('os');
-+const { SYSTEM_PATH, storeDirs } = require('../../../js/core/system-bin.cjs');
+ const { cleanStart } = require('../../clean-start.cjs');
++const { SYSTEM_PATH, storeDirs, systemBin } = require('../../computer/system-bin.cjs');
  
  // x86_64 system call numbers (arch/x86/entry/syscalls/syscall_64.tbl).
  const DENIED = Object.freeze({
-@@ -102,6 +103,9 @@
+@@ -103,6 +104,9 @@
  const TOOL_LIMITS = Object.freeze({ addressSpace: 8 * 1024 * 1024 * 1024, cpuSeconds: 24 * 60 * 60, files: 256 });
  const INPUT_FD = 3, SECCOMP_FD = 4, FIRST_BIND_FD = 5;
  const INPUT_PATH = '/in/input';
@@ -71,7 +87,7 @@ Off NixOS every program resolves as before: systemBin('du') is /usr/bin/du there
  
  /**
   * The command line (for spawn('prlimit', …)): prlimit, ionice, bwrap and
-@@ -111,13 +115,18 @@
+@@ -112,14 +116,19 @@
   * write; nothing else of yours is there).
   */
  function sandboxArgs(command, { limits = LIMITS, binds = [] } = {}) {
@@ -83,6 +99,7 @@ Off NixOS every program resolves as before: systemBin('du') is /usr/bin/du there
      'ionice', '-c', '3', '--',
 -    'bwrap', '--unshare-all', '--die-with-parent', '--new-session', '--clearenv', '--setenv', 'PATH', '/usr/bin',
 +    'bwrap', '--unshare-all', '--die-with-parent', '--new-session', '--clearenv', '--setenv', 'PATH', ['/usr/bin', ...store].join(':'),
+     '--setenv', 'LC_CTYPE', 'C.UTF-8', // names in any script (bsdtar gives up on them without)
      '--ro-bind', '/usr', '/usr',
 +    ...(store.length ? ['--ro-bind', '/nix/store', '/nix/store'] : []),
      '--symlink', 'usr/lib', '/lib', '--symlink', 'usr/lib', '/lib64', '--symlink', 'usr/bin', '/bin', '--symlink', 'usr/bin', '/sbin',
@@ -92,26 +109,28 @@ Off NixOS every program resolves as before: systemBin('du') is /usr/bin/du there
      '--proc', '/proc', '--dev', '/dev', '--tmpfs', '/tmp',
      '--ro-bind-fd', String(INPUT_FD), INPUT_PATH,
      ...binds.flatMap((bind, index) => [bind.write ? '--bind-fd' : '--ro-bind-fd', String(FIRST_BIND_FD + index), bind.dest]),
-@@ -149,7 +158,7 @@
-         if (!sandboxSupported()) { resolve({ ok: false, error: 'EUNSUPPORTED' }); return; }
+@@ -152,8 +161,8 @@
          let child;
          try {
--          child = spawn('prlimit', sandboxArgs(command, { limits, binds }), { stdio: ['ignore', 'pipe', 'pipe', fd, 'pipe', ...binds.map(bind => bind.fd)], env: { PATH: '/usr/bin:/bin' } });
-+          child = spawn('prlimit', sandboxArgs(command, { limits, binds }), { stdio: ['ignore', 'pipe', 'pipe', fd, 'pipe', ...binds.map(bind => bind.fd)], env: { PATH: SYSTEM_PATH } });
+           // Nothing else Atmos has open comes in with it: bwrap passes on what it's given (clean-start.cjs).
+-          const [file, args] = cleanStart('/usr/bin/prlimit', sandboxArgs(command, { limits, binds }), { own: FIRST_BIND_FD + binds.length });
+-          child = spawn(file, args, { stdio: ['ignore', 'pipe', 'pipe', fd, 'pipe', ...binds.map(bind => bind.fd)], env: { PATH: '/usr/bin:/bin' } });
++          const [file, args] = cleanStart(systemBin('prlimit'), sandboxArgs(command, { limits, binds }), { own: FIRST_BIND_FD + binds.length });
++          child = spawn(file, args, { stdio: ['ignore', 'pipe', 'pipe', fd, 'pipe', ...binds.map(bind => bind.fd)], env: { PATH: SYSTEM_PATH } });
          } catch {
            resolve({ ok: false, error: 'ESPAWN' });
            return;
 --- a/core/system/files/host/files-transfer.cjs
 +++ b/core/system/files/host/files-transfer.cjs
-@@ -29,6 +29,7 @@
+@@ -39,6 +39,7 @@
   * inside a folder being copied may be anything (cp reads those itself).
   */
  const path = require('path');
-+const { SYSTEM_PATH } = require('../../../js/core/system-bin.cjs');
++const { SYSTEM_PATH } = require('../../computer/system-bin.cjs');
+ const { randomBytes } = require('crypto');
  const { fsPath, fromBuffer, textOf, isInside, identity, renameNoReplace } = require('./files-paths.cjs');
  
- const posix = path.posix;
-@@ -159,7 +160,7 @@
+@@ -199,7 +200,7 @@
        const args = [...copyFlags(fsTypeOf(posix.dirname(to))), textOf(from), textOf(to)];
        let child;
        try {
@@ -126,7 +145,7 @@ Off NixOS every program resolves as before: systemBin('du') is /usr/bin/du there
   * browser's, AI models, logs (kept to a size already).
   */
  const posix = require('path').posix;
-+const { systemBin } = require('../../../js/core/system-bin.cjs');
++const { systemBin } = require('../../computer/system-bin.cjs');
  
  const LEAST = 50 * 1024 * 1024; // less than this isn't worth a row (the Trash has one with anything in it)
 -const DU = '/usr/bin/du';
@@ -136,17 +155,19 @@ Off NixOS every program resolves as before: systemBin('du') is /usr/bin/du there
  // [what it's called, where: in ~/.cache, or in your home]
 --- a/core/system/files/host/files-removable.cjs
 +++ b/core/system/files/host/files-removable.cjs
-@@ -23,9 +23,10 @@
+@@ -23,10 +23,11 @@
   */
  const MOUNTABLE = new Set(['vfat', 'exfat', 'ntfs', 'ext2', 'ext3', 'ext4', 'btrfs', 'xfs', 'f2fs', 'iso9660', 'udf', 'hfsplus']);
  const MIN_BYTES = 100 * 1024 * 1024;
 -const LSBLK = '/usr/bin/lsblk';
 -const UDISKSCTL = '/usr/bin/udisksctl';
 -const FINDMNT = '/usr/bin/findmnt';
-+const { systemBin } = require('../../../js/core/system-bin.cjs');
+-const SETPRIV = '/usr/bin/setpriv'; // (util-linux, as findmnt is) ends findmnt with Atmos, even one killed
++const { systemBin } = require('../../computer/system-bin.cjs');
 +const LSBLK = systemBin('lsblk');
 +const UDISKSCTL = systemBin('udisksctl');
 +const FINDMNT = systemBin('findmnt');
++const SETPRIV = systemBin('setpriv'); // (util-linux, as findmnt is) ends findmnt with Atmos, even one killed
  const SETTLE_MS = 800;
  const MOUNTS_SETTLE_MS = 250;     // a burst of mount lines (a disk's partitions): one reload
  const RESTART_MS = [1000, 5000, 30_000]; // findmnt ended: started again after these (the last kept)
@@ -156,7 +177,7 @@ Off NixOS every program resolves as before: systemBin('du') is /usr/bin/du there
   */
  const { execFile } = require('child_process');
  const path = require('path');
-+const { systemBin } = require('../../../js/core/system-bin.cjs');
++const { systemBin } = require('../../computer/system-bin.cjs');
  const { decode, MAX_BYTES } = require('./files-text.cjs');
  
  const MOST = 300;
@@ -171,16 +192,15 @@ Off NixOS every program resolves as before: systemBin('du') is /usr/bin/du there
    /** git's answer as bytes, or null when it failed. */
 --- a/core/system/files/host/files-main.cjs
 +++ b/core/system/files/host/files-main.cjs
-@@ -33,7 +33,7 @@
+@@ -32,6 +32,7 @@
+ const { CLEAN_PACKAGES } = require('./files-clean.cjs');
  const { openTerminal } = require('./files-terminal.cjs');
- const { createFolderHandler } = require('./files-handler.cjs');
  const { pathOfUri } = require('./files-places.cjs');
--const { findSystemBin } = require('../../../js/core/system-bin.cjs');
-+const { findSystemBin, systemBin } = require('../../../js/core/system-bin.cjs');
++const { systemBin } = require('../../computer/system-bin.cjs');
  
- function createFilesMain({ electron, page: _page, roles: _roles, ROLE, appEnv, panelWindows, appCatalog, launchApp, setWallpaper, runInTerminal, terminalIn = () => false, controlPath }) {
+ function createFilesMain({ electron, page: _page, roles: _roles, ROLE, appEnv, panelWindows, appCatalog, launchApp, setWallpaper, runInTerminal, terminalIn = () => false, packages = null, controlPath }) {
    const { app, BrowserWindow, clipboard, ClipboardItem, nativeImage, protocol, shell, utilityProcess, webContents } = electron;
-@@ -345,7 +345,7 @@
+@@ -363,7 +364,7 @@
          fork: () => {
            const child = utilityProcess.fork(path.join(__dirname, 'files-index-worker.cjs'), [], { serviceName: 'Atmos Files index', stdio: 'ignore', env: { PATH: '/usr/bin:/bin' } });
            // Its disk reads at the idle class (it sets nice 19 itself); best effort.

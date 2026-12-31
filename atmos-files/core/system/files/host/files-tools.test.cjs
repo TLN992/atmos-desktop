@@ -28,6 +28,14 @@ test('names: a result beside its file, never its own name; archives by their who
   assert.equal(T.zipName(['a', 'b']), 'Archive.zip');
   assert.equal(T.zipName(['.bashrc']), 'bashrc.zip');
   assert.ok(Buffer.byteLength(T.convertedName(`${'é'.repeat(200)}.mov`, T.presetFor('video', 'mp4'))) <= 255);
+  assert.equal(T.fitName('🦆'.repeat(70), '.mp4'), `${'🦆'.repeat(62)}.mp4`, 'cut between characters');
+});
+
+test('why an archive wouldn\'t open, by what bsdtar said', () => {
+  assert.equal(T.archiveProblem('x a.bin: Incorrect passphrase: Unknown error -1'), 'EPASSWORD');
+  assert.equal(T.archiveProblem('bsdtar: The archive header is encrypted, but currently not supported'), 'EPASSWORD');
+  assert.equal(T.archiveProblem('x a.bin: Write failed: No space left on device'), 'ENOSPC');
+  assert.equal(T.archiveProblem('bsdtar: Unrecognized archive format'), 'EARCHIVE');
 });
 
 test('ffmpeg is told what it reads and writes only /out/output, with its progress on stdout', () => {
@@ -101,11 +109,46 @@ test('zip, then extract: one item takes the folder’s place; a bad archive leav
     fs.mkdirSync(path.join(docs, '@types'));
     fs.writeFileSync(path.join(docs, '@types', 'a.d.ts'), 'd');
     fs.writeFileSync(path.join(docs, '-C'), 'c');
+    // Names in any script: the zip's own, and those in it.
+    for (const name of ['Größe é', '日本', 'Я']) {
+      fs.mkdirSync(path.join(docs, name));
+      fs.writeFileSync(path.join(docs, name, `${name}.txt`), name);
+      const zip = await host.compress(owner, [path.join(docs, name)]);
+      assert.equal(zip.to, path.join(docs, `${name}.zip`));
+      const back = await host.extract(owner, zip.to);
+      assert.equal(fs.readFileSync(path.join(back.to, `${name}.txt`), 'utf8'), name);
+    }
     const odd = await host.compress(owner, [path.join(docs, '@types'), path.join(docs, '-C')]);
     assert.deepEqual(spawnSync('bsdtar', ['-tf', odd.to]).stdout.toString().trim().split('\n').sort(), ['-C', '@types/', '@types/a.d.ts']);
     fs.writeFileSync(path.join(docs, 'broken.zip'), 'not a zip at all');
     await assert.rejects(host.extract(owner, path.join(docs, 'broken.zip')), { code: 'EARCHIVE' });
     assert.ok(!fs.existsSync(path.join(docs, 'broken')));
+    // A password: said as that (never asked for, for ever), and nothing left, in the Trash neither.
+    for (const kind of ['traditional', 'aes256']) {
+      execFileSync('bsdtar', ['--format', 'zip', '--options', `zip:encryption=${kind}`, '--passphrase', 'x', '-cf', path.join(docs, 'locked.zip'), '-C', docs, 'photos']);
+      const before = fs.readdirSync(docs).sort();
+      await assert.rejects(host.extract(owner, path.join(docs, 'locked.zip')), { code: 'EPASSWORD' });
+      assert.deepEqual(fs.readdirSync(docs).sort(), before);
+    }
+    assert.ok(!fs.existsSync(path.join(docs, '..', '.local', 'share', 'Trash', 'files')));
+  } finally { done(); }
+});
+
+test('a see-through picture made a JPG is on white; a long name in any script keeps its letters', { skip: !real && 'needs ffmpeg, bwrap, bsdtar and prlimit' }, async () => {
+  const { docs, host, done } = setup();
+  const pixel = (file, x) => [...execFileSync('ffmpeg', ['-v', 'error', '-i', file, '-vf', `crop=2:2:${x}:4,format=rgb24`, '-frames:v', '1', '-f', 'rawvideo', 'pipe:1'])].slice(0, 3);
+  try {
+    const name = 'Длинное название песни '.repeat(5).trim(); // 219 bytes: whole
+    const logo = path.join(docs, `${name}.png`);
+    execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=black@0.0:s=64x64,format=rgba,drawbox=x=32:y=0:w=32:h=64:color=red@1:t=fill:replace=1', '-frames:v', '1', logo]);
+    for (const size of [null, 'half']) {
+      const [made] = await host.convert(owner, [logo], 'jpg', size);
+      assert.ok(made.ok, made.code);
+      assert.ok(path.basename(made.to).startsWith(name), made.to);
+      assert.ok(pixel(made.to, 4).every(value => value > 250), 'white where it was clear');
+      const [red, green] = pixel(made.to, size ? 26 : 50);
+      assert.ok(red > 240 && green < 20, 'its own colours kept');
+    }
   } finally { done(); }
 });
 

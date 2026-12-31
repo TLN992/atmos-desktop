@@ -5,9 +5,9 @@ links. Every app in a NixOS profile (/run/current-system/sw/share/applications,
 and Atmos took only plain files, so it saw none of them. A link counts as what
 it points to; one that points nowhere is skipped. Plus a test of that.
 
---- a/core/js/core/desktop-entries.cjs
-+++ b/core/js/core/desktop-entries.cjs
-@@ -115,8 +115,12 @@
+--- a/core/system/apps/desktop-entries.cjs
++++ b/core/system/apps/desktop-entries.cjs
+@@ -117,8 +117,12 @@
      try { entries = fsImpl.readdirSync(dir, { withFileTypes: true }); } catch { return out; }
      for (const entry of entries) {
        if (out.length >= MAX_ENTRIES) break;
@@ -22,8 +22,8 @@ it points to; one that points nowhere is skipped. Plus a test of that.
      }
      return out;
    }
---- a/core/js/core/desktop-entries.test.cjs
-+++ b/core/js/core/desktop-entries.test.cjs
+--- a/core/system/apps/desktop-entries.test.cjs
++++ b/core/system/apps/desktop-entries.test.cjs
 @@ -80,6 +80,25 @@
    assert.ok(!icon('huge'));
  });

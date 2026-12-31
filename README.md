@@ -73,6 +73,8 @@ Starting it again adds the new tabs to the window that's already open.
 - **Terminal.** "Open Terminal Here" starts the first of: the terminal set
   with `xdg.terminal-exec`, the one `$TERMINAL` names, or an installed
   terminal app (alphabetically).
+- **AppImages** run once you say yes, asked once for each file. That needs
+  `programs.appimage.enable = true;` in your NixOS configuration.
 - **Opened files** start with your session's environment, not Electron's.
 - **Settings** are kept in `~/.config/atmos-files`.
 
@@ -91,14 +93,14 @@ Everything in Files that doesn't need the rest of the Atmos desktop:
 - "Open with…", the Applications place, "Open Terminal Here"
 
 What doesn't work without Atmos (Files says so when you try): Set as
-Wallpaper, clearing old pacman packages, being other apps' file chooser, and
-Atmos's own shortcuts.
+Wallpaper, clearing old pacman packages, being other apps' file chooser,
+installing Atmos plugins (`.atmos` files), and Atmos's own shortcuts.
 
 ## How it's made
 
 Atmos's own Files code, copied unchanged from Atmos (now a little past
-2.0.26: [`atmos-files/core/UPSTREAM`](atmos-files/core/UPSTREAM) names the
-commit), with three small NixOS patches. It runs in an Electron window of its
+2.0.31: [`atmos-files/core/UPSTREAM`](atmos-files/core/UPSTREAM) names the
+commit), with four small NixOS patches. It runs in an Electron window of its
 own, and a Nix package brings Electron and every program Files uses (ffmpeg,
 bubblewrap, udisks, git and so on). How it fits together, and how to take a
 newer Atmos, is in [`atmos-files/README.md`](atmos-files/README.md).

@@ -7,13 +7,15 @@ view of them, so every other program keeps working.
 
 - Nothing is uploaded. The search index stays on your computer, and is off
   until you turn on "Index my files" on your drive's page.
-- Extensions can't use any of this. One that declares `"folders"` reads only
+- Plugins can't use any of this. One that declares `"folders"` reads only
   the folders you pick for it.
 - Deleting goes to the Trash. Only what's in the Trash can be deleted for good,
   and it asks first.
 - Nothing is overwritten without asking, and Ctrl+Z undoes a rename, move, copy
   or delete.
-- Opening a program or a script never runs it.
+- Opening a program or a script never runs it. An AppImage opens in your
+  package installer if you have one (CachyOS's, say); if not, Files asks
+  before it runs it.
 
 ## Where the code is
 
@@ -68,7 +70,20 @@ typing `/` in the bar does: Atmos's Terminal in that folder, or outside Atmos
 the computer's own.
 
 Only files on this computer can be opened; `gio open` hands documents,
-audio and videos to the registered app. Programs and scripts are never run.
+audio and videos to the registered app. Programs and scripts are never run,
+but for an AppImage you say yes to.
+
+## AppImage packages
+
+`application/vnd.appimage`, `application/x-iso9660-appimage` and
+`application/x-appimage` are treated as packages rather than directly runnable
+programs. **Open with…** lists the apps `gio` has registered for them (CachyOS
+Package Installer, for instance), and double-clicking hands the file to the
+registered handler. Other programs, launchers and scripts stay refused.
+
+With no app registered, Files asks **Run it?**, once: the same file runs at
+once after that, and is asked about again if it has changed. A download is made
+executable then. An executable bit alone is never taken for a yes.
 
 ## Limits
 

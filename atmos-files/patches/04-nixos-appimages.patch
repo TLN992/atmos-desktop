@@ -1,0 +1,84 @@
+NixOS: an AppImage you said yes to (files-appimages.cjs) is started with
+appimage-run where the system has it. An AppImage expects a loader and libraries
+in /lib64 and /usr/lib, which NixOS hasn't, so by itself it doesn't start (unless
+binfmt gives it to appimage-run anyway). Files still asks first, and keeps the
+yes for that very file. Plus a test of that. Without appimage-run: as in Atmos.
+
+In configuration.nix:
+  programs.appimage = { enable = true; binfmt = true; };
+
+--- a/core/system/files/host/files-appimages.cjs
++++ b/core/system/files/host/files-appimages.cjs
+@@ -12,6 +12,9 @@
+  *                     you've said yes to before (ENOTASKED). It's started
+  *                     detached, in its folder, with the environment an app
+  *                     gets. ENOEXEC when it can't be run where it is.
++ *
++ * `runner`: a program that runs one (NixOS's appimage-run: an AppImage
++ * expects folders NixOS hasn't), or null: it's started itself.
+  */
+ const { posix } = require('path');
+ const { textOf } = require('./files-paths.cjs');
+@@ -23,7 +26,7 @@
+ const KEPT = 200;
+ const markOf = (real, stat) => `${real}\n${stat.ino} ${stat.size} ${Math.round(stat.mtimeMs)}`;
+ 
+-function createAppImages({ fsp, spawn, env, file }) {
++function createAppImages({ fsp, spawn, env, file, runner = null }) {
+   let marks = null;
+   const known = () => (marks ??= (readJson(file)?.trusted || []).filter(mark => typeof mark === 'string'));
+   const remember = mark => {
+@@ -58,7 +61,7 @@
+         if (!(program.stat.mode & 0o100)) await program.handle.chmod((program.stat.mode & 0o777) | 0o100).catch(() => { throw fail('ENOEXEC', 'It can\u2019t be made runnable'); });
+       } finally { await program.handle.close().catch(() => {}); }
+       await new Promise((resolve, reject) => {
+-        const child = spawn(where, [], { cwd: folder, env, detached: true, stdio: 'ignore' });
++        const child = spawn(runner || where, runner ? [where] : [], { cwd: folder, env, detached: true, stdio: 'ignore' });
+         child.once('error', () => reject(fail('ENOEXEC', 'It can\u2019t be run there')));
+         child.once('spawn', () => { child.unref(); resolve(); });
+       });
+--- a/core/system/files/host/files-host.cjs
++++ b/core/system/files/host/files-host.cjs
+@@ -208,7 +208,7 @@
+   });
+   const watcher = createWatch({ fs });
+   const history = execFile ? createHistory({ run: execFile, home }) : null;
+-  const appImages = createAppImages({ fsp, spawn, env: appEnv || { PATH: '/usr/bin:/bin' }, file: path.join(userData, 'files-appimages.json') });
++  const appImages = createAppImages({ fsp, spawn, env: appEnv || { PATH: '/usr/bin:/bin' }, file: path.join(userData, 'files-appimages.json'), runner: findSystemBin('appimage-run') });
+   const opener = execFile ? createOpener({ execFile, spawn, env: appEnv || {}, entryFor, execFor }) : null;
+   const media = createMediaTokens();
+   // Thumbnails (files-thumbs.cjs): made in the sandbox only, served by tokens of their own (a tab's, let go as it leaves its folder).
+--- a/core/system/files/host/files-appimages.test.cjs
++++ b/core/system/files/host/files-appimages.test.cjs
+@@ -16,7 +16,7 @@
+   head.writeBigUInt64LE(BigInt(end - 128), 0x28); head.writeUInt16LE(64, 0x3a); head.writeUInt16LE(2, 0x3c);
+   return Buffer.concat([head, Buffer.from('hsqs'), Buffer.alloc(64)]);
+ }
+-function setup(t, { fails = false } = {}) {
++function setup(t, { fails = false, runner = null } = {}) {
+   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'atmos-appimages-'));
+   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+   const app = path.join(dir, 'App.AppImage'), ran = [];
+@@ -27,7 +27,7 @@
+     setImmediate(() => { if (fails) child.emit('error', new Error('EACCES')); else { ran.push([where, args, options.cwd, options.detached]); child.emit('spawn'); } });
+     return child;
+   };
+-  const make = () => createAppImages({ fsp: fs.promises, spawn, env: {}, file: path.join(dir, 'kept.json') });
++  const make = () => createAppImages({ fsp: fs.promises, spawn, env: {}, file: path.join(dir, 'kept.json'), runner });
+   return { dir, app, ran, make };
+ }
+ 
+@@ -44,6 +44,13 @@
+   assert.equal(ran.length, 2);
+ });
+ 
++test('with a program that runs them (NixOS\'s appimage-run), it\'s given the file, after the same yes', async t => {
++  const { dir, app, ran, make } = setup(t, { runner: '/x/appimage-run' });
++  await assert.rejects(make().run(app), { code: 'ENOTASKED' });
++  await make().run(app, true);
++  assert.deepEqual(ran, [['/x/appimage-run', [app], dir, true]]);
++});
++
+ test('a download is made executable by your yes, for you alone', async t => {
+   const { app, make } = setup(t);
+   await assert.rejects(make().run(app), { code: 'ENOTASKED' });

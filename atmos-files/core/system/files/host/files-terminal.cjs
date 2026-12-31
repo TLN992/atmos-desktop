@@ -9,7 +9,7 @@
  */
 const path = require('path');
 const { execArgs } = require('./files-open.cjs');
-const { findSystemBin } = require('../../../js/core/system-bin.cjs');
+const { findSystemBin } = require('../../computer/system-bin.cjs');
 
 const XDG = '/usr/bin/xdg-terminal-exec';
 /** Where a program of that name may be: the system's folders (system-bin.cjs, NixOS's too), then /usr/bin. */

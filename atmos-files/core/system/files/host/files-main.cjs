@@ -16,6 +16,7 @@
  *     panelWindows()      the windows' host (panel-window-host.cjs), or null
  *     appCatalog(), launchApp(id), setWallpaper(where), controlPath()
  *     runInTerminal(line), terminalIn(folder)   a new Terminal tab: the line run in it, or started there; false: it didn't open
+ *     packages { look(file), install(file, sha256), open(ref) }   a .atmos file in the preview (plugin-installs.cjs)
  *   → { files, prefs, open, openFromApp, registerProtocol, start, … }
  */
 const fs = require('./disk-fs.cjs');
@@ -23,7 +24,6 @@ const path = require('path');
 const { Readable } = require('stream');
 const { createFilesHost } = require('./files-host.cjs');
 const { createPickerServer } = require('./files-picker.cjs');
-const { createFileChooser } = require('./files-chooser.cjs');
 const { searchTestEnv } = require('./files-search.cjs');
 const { createFileIndex } = require('./files-index.cjs');
 const { parseQuery } = require('./files-search-query.cjs');
@@ -31,15 +31,15 @@ const { createRemovable } = require('./files-removable.cjs');
 const { createFilesPrefs } = require('./files-prefs.cjs');
 const { CLEAN_PACKAGES } = require('./files-clean.cjs');
 const { openTerminal } = require('./files-terminal.cjs');
-const { createFolderHandler } = require('./files-handler.cjs');
 const { pathOfUri } = require('./files-places.cjs');
-const { findSystemBin, systemBin } = require('../../../js/core/system-bin.cjs');
+const { systemBin } = require('../../computer/system-bin.cjs');
 
-function createFilesMain({ electron, page: _page, roles: _roles, ROLE, appEnv, panelWindows, appCatalog, launchApp, setWallpaper, runInTerminal, terminalIn = () => false, controlPath }) {
+function createFilesMain({ electron, page: _page, roles: _roles, ROLE, appEnv, panelWindows, appCatalog, launchApp, setWallpaper, runInTerminal, terminalIn = () => false, packages = null, controlPath }) {
   const { app, BrowserWindow, clipboard, ClipboardItem, nativeImage, protocol, shell, utilityProcess, webContents } = electron;
   let _filesHost = null;
   let _filesPrefsStore = null;
   const _filesOwners = new Map(); // webContents id -> owner
+  const _filesUnsaved = new Map(); // owner key -> the name of its text with changes not saved
   const _filesPending = [];       // folders asked for (rev/files <path>) that Files' window hasn't taken yet
   const _filesListings = new Map(); // `${owner}:${request}` -> AbortController
   const _FILES_CODE = /^[A-Z][A-Z0-9_]{1,23}$/;
@@ -78,6 +78,7 @@ function createFilesMain({ electron, page: _page, roles: _roles, ROLE, appEnv, p
     owner = { key: contents.id, send: (...args) => { if (!contents.isDestroyed()) contents.send(...args); } };
     _filesOwners.set(contents.id, owner);
     const end = () => {
+      _filesUnsaved.delete(owner.key);
       _filesHost?.closeOwner(owner);
       for (const [key, controller] of _filesListings) if (key.startsWith(`${owner.key}:`)) { controller.abort(); _filesListings.delete(key); }
     };
@@ -222,6 +223,10 @@ function createFilesMain({ electron, page: _page, roles: _roles, ROLE, appEnv, p
   });
   // Set as Wallpaper: checked as Files reads it, then the wallpaper's own (main.js _wallpaperFromFile).
   _filesHandle('files:wallpaper', (_owner, where) => setWallpaper(where));
+  // A .atmos file in the preview: what it is and asks for, installed by the button there, and its window opened.
+  _filesHandle('files:package-look', async (_owner, where) => (packages ? packages.look(await _files().fileAt(where)) : null));
+  _filesHandle('files:package-install', async (_owner, where, sha256) => (packages ? packages.install(await _files().fileAt(where), sha256) : null));
+  _filesHandle('files:package-open', (_owner, ref) => (packages && typeof ref === 'string' ? packages.open(ref) : false));
   _filesHandle('files:open-with', (_owner, where, id) => _files().openWith(where, typeof id === 'string' ? id : null));
   _filesHandle('files:mkdir', (owner, parent, name) => _files().mkdir(owner, parent, name));
   _filesHandle('files:mkfile', (owner, parent, name) => _files().mkfile(owner, parent, name));
@@ -229,6 +234,8 @@ function createFilesMain({ electron, page: _page, roles: _roles, ROLE, appEnv, p
   _filesHandle('files:trash', (owner, paths) => _files().trash(owner, paths));
   _filesHandle('files:trash-list', () => _files().trashList());
   _filesHandle('files:restore', (owner, items) => _files().restore(owner, items));
+  // Deleted for good without the Trash: only what it just had no room for (a full disk), after the window asked.
+  _filesHandle('files:erase-refused', owner => _files().eraseRefused(owner));
   // Deleted for good: only what's in the Trash, and only after the window asked (Delete permanently, Empty Trash).
   _filesHandle('files:erase', (owner, items) => _files().erase(owner, items));
   _filesHandle('files:empty-trash', owner => _files().emptyTrash(owner));
@@ -274,6 +281,18 @@ function createFilesMain({ electron, page: _page, roles: _roles, ROLE, appEnv, p
   _filesHandle('files:drop-trash', (owner, id) => _files().dropTrash(owner, String(id)));
   _filesHandle('files:device', (_owner, where) => _files().deviceOf(where));
   _filesHandle('files:paste', (owner, plan, answers) => _files().paste(owner, String(plan), answers && typeof answers === 'object' ? answers : {}, progress => owner.send('files:progress', String(plan), progress)));
+  _filesHandle('files:unsaved', (owner, name) => {
+    if (typeof name === 'string' && name) _filesUnsaved.set(owner.key, name.slice(0, 60)); else _filesUnsaved.delete(owner.key);
+    return true;
+  });
+  /** What Files would lose if Atmos went now, in words (leaving.cjs). */
+  function _losses() {
+    const { copying = false, tool = false } = _filesHost?.busy() || {};
+    return [
+      ...(copying ? ['Files is still copying'] : []), ...(tool ? ['Files is still working on something'] : []),
+      ...[..._filesUnsaved.values()].map(name => `\u201c${name}\u201d isn\u2019t saved`),
+    ];
+  }
   _filesHandle('files:cancel', owner => { _files().cancel(owner); return true; });
   // The tools (files-tools.cjs): one at a time per window, its progress as 'files:tool-progress'.
   const _toolProgress = owner => progress => owner.send('files:tool-progress', progress && typeof progress === 'object' ? progress : {});
@@ -282,6 +301,7 @@ function createFilesMain({ electron, page: _page, roles: _roles, ROLE, appEnv, p
   _filesHandle('files:extract', (owner, where) => _files().extract(owner, where, _toolProgress(owner)));
   _filesHandle('files:tool-cancel', owner => _files().cancelTool(owner));
   // A Windows program with Wine: offered only when it's installed, run only from its dialog's button.
+  _filesHandle('files:run-appimage', (_owner, where, asked) => _files().runAppImage(where, asked === true));
   _filesHandle('files:wine', () => _files().wine());
   _filesHandle('files:run-wine', (_owner, where) => _files().runWithWine(where));
   // Move to… / Copy to…: Files' own picker asked for a folder by Files' window (never by the picker itself);
@@ -304,10 +324,9 @@ function createFilesMain({ electron, page: _page, roles: _roles, ROLE, appEnv, p
   _filesHandle('files:bookmark', (_owner, where, label) => _files().bookmark(where, typeof label === 'string' ? label : ''));
   _filesHandle('files:unbookmark', (_owner, where) => _files().unbookmark(where));
   _filesHandle('files:rename-bookmark', (_owner, where, label) => _files().renameBookmark(where, typeof label === 'string' ? label : ''));
-  _filesHandle('files:move-bookmark', (_owner, where, step) => _files().moveBookmark(where, step === -1 ? -1 : 1));
   _filesHandle('files:prefs', () => _filesPrefs().get());
   // The window's own choices (hidden files, sort, a folder's view); never the switch, which is Settings'.
-  _filesHandle('files:set-prefs', (_owner, change) => _filesPrefs().set({ hidden: change?.hidden, sort: change?.sort, last: change?.last, preview: change?.preview, list: change?.list }));
+  _filesHandle('files:set-prefs', (_owner, change) => _filesPrefs().set({ hidden: change?.hidden, sort: change?.sort, last: change?.last, places: change?.places, preview: change?.preview, list: change?.list }));
   _filesHandle('files:copy-text', (_owner, text) => {
     if (typeof text !== 'string' || text.length > 1024 * 1024) throw Object.assign(new Error('bad'), { code: 'EINVAL' });
     clipboard.writeText(text);
@@ -453,67 +472,10 @@ function createFilesMain({ electron, page: _page, roles: _roles, ROLE, appEnv, p
       if (typeof change.on === 'boolean') {
         await index.setOn(change.on);
       }
-      if (typeof change.includeRepos === 'boolean' || typeof change.fts === 'boolean' || typeof change.hidden === 'boolean') index.setOptions({ includeRepos: change.includeRepos, fts: change.fts, hidden: change.hidden });
+      if (typeof change.includeRepos === 'boolean' || typeof change.hidden === 'boolean') index.setOptions({ includeRepos: change.includeRepos, hidden: change.hidden });
       return index.status();
     } catch (error) {
       return { ...index.status(), error: typeof error.code === 'string' ? error.code : 'EFAIL' };
-    }
-  });
-
-  // ── Atmos Files as the folder handler (files-handler.cjs) ──
-  // Settings → Panels → Atmos Files → "Open folders from other apps", off by
-  // default: $XDG_DATA_HOME/applications/atmos-files.desktop and xdg-mime's
-  // default for inode/directory; off, the default before is given back and
-  // that one file removed. A folder opened from another app comes through the
-  // control channel (atmos-control open-folder), checked here before Files
-  // goes there (_openFolderFromApp).
-  let _folderHandlerMade = null;
-  /** atmos-control's absolute path (the atmos-desktop package puts it in /usr/bin), from the system's folders, never PATH; or null. */
-  function _atmosControlPath() {
-    return findSystemBin('atmos-control', { own: true });
-  }
-  function _folderHandler() {
-    if (!_folderHandlerMade) {
-      // xdg-mime sees your home and XDG folders, and nothing else of Atmos's environment.
-      const env = { PATH: '/usr/bin:/bin' };
-      for (const name of ['HOME', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_CONFIG_DIRS', 'XDG_DATA_DIRS', 'XDG_CURRENT_DESKTOP']) if (typeof process.env[name] === 'string') env[name] = process.env[name];
-      _folderHandlerMade = createFolderHandler({ fs, execFile: require('child_process').execFile, dataHome: _xdgDir('XDG_DATA_HOME', '.local', 'share'), env, control: _atmosControlPath() });
-    }
-    return _folderHandlerMade;
-  }
-  async function _folderHandlerState() {
-    const handler = _folderHandler();
-    const saved = _filesPrefs().get().handler;
-    const state = await handler.state();
-    return { on: saved.on && state.installed, available: !!_atmosControlPath(), file: handler.file, isDefault: state.isDefault, previous: saved.previous };
-  }
-  async function _setFolderHandler(on) {
-    const handler = _folderHandler();
-    if (on) {
-      const { previous } = await handler.install();
-      const kept = _filesPrefs().get().handler;
-      // Switched on again while on: the default noted the first time stays the one to give back.
-      _filesPrefs().set({ handler: { on: true, previous: kept.on && kept.previous ? kept.previous : previous } });
-    } else {
-      await handler.uninstall(_filesPrefs().get().handler.previous);
-      _filesPrefs().set({ handler: { on: false, previous: null } });
-    }
-    return _folderHandlerState();
-  }
-  _page.handle('files:handler', [ROLE.desktop], () => _folderHandlerState());
-  _page.handle('files:set-handler', [ROLE.desktop], async (_event, on) => {
-    try { return await _setFolderHandler(on === true); }
-    catch (error) { return { ...(await _folderHandlerState().catch(() => ({}))), error: typeof error.code === 'string' ? error.code : 'EFAIL', message: String(error.message).slice(0, 200) }; }
-  });
-  // Atmos Files as the desktop's file chooser (files-chooser.cjs: your portals.conf naming linux/portal/atmos-portal).
-  let _fileChooserMade = null;
-  const _fileChooser = () => (_fileChooserMade ??= createFileChooser({ fs, execFile: require('child_process').execFile, configHome: _xdgDir('XDG_CONFIG_HOME', '.config'), env: { ...process.env } }));
-  _page.handle('files:chooser', [ROLE.desktop], () => _fileChooser().state());
-  _page.handle('files:set-chooser', [ROLE.desktop], async (_event, on) => {
-    try {
-      return await _fileChooser().set(on === true);
-    } catch (error) {
-      return { ...(await _fileChooser().state().catch(() => ({}))), error: typeof error.code === 'string' ? error.code : 'EFAIL', message: String(error.message).slice(0, 200) };
     }
   });
 
@@ -677,7 +639,7 @@ function createFilesMain({ electron, page: _page, roles: _roles, ROLE, appEnv, p
 
   return {
     start, startDelayMs: _FILE_INDEX_DELAY_MS, registerProtocol: _registerProtocol,
-    files: _files, prefs: _filesPrefs,
+    files: _files, prefs: _filesPrefs, losses: _losses,
     open: _openFiles, openFromApp: _openFolderFromApp,
     // The file chooser's window, and its socket (once there are windows).
     PICK_WINDOW: _PICK_WINDOW, startPicker: _startPicker, stopPicker: _stopPicker,

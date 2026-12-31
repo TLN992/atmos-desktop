@@ -29,7 +29,8 @@
  * so does Atmos stopping (--die-with-parent).
  */
 const os = require('os');
-const { SYSTEM_PATH, storeDirs } = require('../../../js/core/system-bin.cjs');
+const { cleanStart } = require('../../clean-start.cjs');
+const { SYSTEM_PATH, storeDirs, systemBin } = require('../../computer/system-bin.cjs');
 
 // x86_64 system call numbers (arch/x86/entry/syscalls/syscall_64.tbl).
 const DENIED = Object.freeze({
@@ -122,6 +123,7 @@ function sandboxArgs(command, { limits = LIMITS, binds = [] } = {}) {
     `--as=${limits.addressSpace}`, `--cpu=${limits.cpuSeconds}`, '--core=0', `--nofile=${limits.files}`, '--',
     'ionice', '-c', '3', '--',
     'bwrap', '--unshare-all', '--die-with-parent', '--new-session', '--clearenv', '--setenv', 'PATH', ['/usr/bin', ...store].join(':'),
+    '--setenv', 'LC_CTYPE', 'C.UTF-8', // names in any script (bsdtar gives up on them without)
     '--ro-bind', '/usr', '/usr',
     ...(store.length ? ['--ro-bind', '/nix/store', '/nix/store'] : []),
     '--symlink', 'usr/lib', '/lib', '--symlink', 'usr/lib', '/lib64', '--symlink', 'usr/bin', '/bin', '--symlink', 'usr/bin', '/sbin',
@@ -158,7 +160,9 @@ function createSandbox({ spawn, setPriority = os.setPriority, onStart = () => {}
         if (!sandboxSupported()) { resolve({ ok: false, error: 'EUNSUPPORTED' }); return; }
         let child;
         try {
-          child = spawn('prlimit', sandboxArgs(command, { limits, binds }), { stdio: ['ignore', 'pipe', 'pipe', fd, 'pipe', ...binds.map(bind => bind.fd)], env: { PATH: SYSTEM_PATH } });
+          // Nothing else Atmos has open comes in with it: bwrap passes on what it's given (clean-start.cjs).
+          const [file, args] = cleanStart(systemBin('prlimit'), sandboxArgs(command, { limits, binds }), { own: FIRST_BIND_FD + binds.length });
+          child = spawn(file, args, { stdio: ['ignore', 'pipe', 'pipe', fd, 'pipe', ...binds.map(bind => bind.fd)], env: { PATH: SYSTEM_PATH } });
         } catch {
           resolve({ ok: false, error: 'ESPAWN' });
           return;

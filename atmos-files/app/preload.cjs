@@ -60,6 +60,7 @@ contextBridge.exposeInMainWorld('atmosCore', {
       mkfile: (parent, name) => call('files:mkfile', parent, String(name)),
       rename: (where, name) => call('files:rename', where, String(name)),
       trash: paths => call('files:trash', paths),
+      eraseRefused: () => call('files:erase-refused'),
       trashList: () => call('files:trash-list'),
       // The Applications place: the installed apps [{ id, name, generic, icon }], and one started ({ ok } or { ok: false, error }).
       apps: () => call('files:apps'),
@@ -73,6 +74,11 @@ contextBridge.exposeInMainWorld('atmosCore', {
       cancelTool: () => call('files:tool-cancel'),
       onToolProgress: on('files:tool-progress', progress => [progress && typeof progress === 'object' ? progress : {}]),
       // Wine: whether it's installed; a Windows program run with it (its dialog's button).
+      runAppImage: (where, asked) => call('files:run-appimage', where, asked === true),
+      // A .atmos file: what it is and asks for (nothing installed), that very file installed (its sha256), its window opened.
+      packageLook: where => call('files:package-look', where),
+      packageInstall: (where, sha256) => call('files:package-install', where, String(sha256)),
+      packageOpen: ref => call('files:package-open', String(ref)),
       wine: () => call('files:wine'),
       runWithWine: where => call('files:run-wine', where),
       // Move to… / Copy to…: a folder chosen in Files' picker ({ title, acceptLabel, from }), or null.
@@ -103,13 +109,14 @@ contextBridge.exposeInMainWorld('atmosCore', {
       searchStart: (tab, ask) => call('files:search-start', String(tab), ask),
       searchCancel: id => call('files:search-cancel', String(id)),
       cancel: () => call('files:cancel'),
+      // The name of the text with changes not saved here, or null (asked about before Atmos goes: leaving.cjs).
+      unsaved: name => call('files:unsaved', name === null ? null : String(name)),
       undo: () => call('files:undo'),
       watch: (tab, where) => call('files:watch', String(tab), where),
       unwatch: tab => call('files:unwatch', String(tab)),
       bookmark: (where, label = '') => call('files:bookmark', where, String(label)),
       unbookmark: where => call('files:unbookmark', where),
       renameBookmark: (where, label) => call('files:rename-bookmark', where, String(label)),
-      moveBookmark: (where, step) => call('files:move-bookmark', where, step < 0 ? -1 : 1),
       prefs: () => call('files:prefs'),
       setPrefs: change => call('files:set-prefs', change),
       copyText: text => call('files:copy-text', String(text)),
@@ -122,18 +129,10 @@ contextBridge.exposeInMainWorld('atmosCore', {
         folder: chosen?.folder ?? null, name: typeof chosen?.name === 'string' ? chosen.name : null,
         filter: Number.isInteger(chosen?.filter) ? chosen.filter : null,
       }),
-      // Settings' switch (the desktop window).
-      // "Open folders from other apps" (files-handler.cjs): { on, available, isDefault, previous, error? }.
-      handler: () => ipcRenderer.invoke('files:handler'),
-      setHandler: on => ipcRenderer.invoke('files:set-handler', on === true),
-      // The file chooser: Atmos Files for every app's Open and Save dialogs (files-chooser.cjs).
-      chooser: () => ipcRenderer.invoke('files:chooser'),
-      setChooser: on => ipcRenderer.invoke('files:set-chooser', on === true),
       // "Index my files" (files-index.cjs): the switch and its options (on the drive's page), its status and its progress.
       setIndex: change => call('files:set-index', {
         ...(typeof change?.on === 'boolean' ? { on: change.on } : {}),
         ...(typeof change?.includeRepos === 'boolean' ? { includeRepos: change.includeRepos } : {}),
-        ...(typeof change?.fts === 'boolean' ? { fts: change.fts } : {}),
         ...(typeof change?.hidden === 'boolean' ? { hidden: change.hidden } : {}),
       }),
       indexStatus: () => call('files:index-status'),

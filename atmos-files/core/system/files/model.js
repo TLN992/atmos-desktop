@@ -34,6 +34,12 @@ function fromBytes(bytes) {
 /** A key for a path or name (equal bytes, equal keys). */
 export const keyOf = value => (typeof value === 'string' ? `s:${value}` : `b:${value?.bytes || ''}`);
 export const samePath = (a, b) => keyOf(a) === keyOf(b);
+/** The sidebar's Places (`rows`, each with its `key`) in your order, `keys`. One it doesn't have yet: last, above the Trash if that's last. */
+export function inOrder(rows, keys) {
+  const known = keys.map(key => rows.find(row => row.key === key)).filter(Boolean);
+  const end = known.at(-1)?.key === 'trash' ? known.length - 1 : known.length;
+  return known.length ? known.toSpliced(end, 0, ...rows.filter(row => !known.includes(row))) : rows;
+}
 /** Seconds as a song's time: 0:07, 12:30, 1:02:03. */
 export function clockOf(seconds) {
   const whole = Math.max(0, Math.floor(Number(seconds) || 0));
@@ -195,13 +201,14 @@ export function canBeWallpaper(entry) {
 }
 /** Whether an entry is a folder to go into (a folder, or a link to one). */
 export const isFolder = entry => entry.kind === 'folder' || (entry.kind === 'link' && entry.target === 'folder');
-/** Where Open sends an entry: 'folder' | 'viewer' | 'audio' | 'system' (a broken link, a special file: 'none'). */
+/** Where Open sends an entry: 'folder' | 'viewer' | 'audio' | 'package' (Atmos's own, in the preview) | 'system' (a broken link, a special file: 'none'). */
 export function openRoute(entry) {
   if (isFolder(entry)) return 'folder';
   if ((entry.kind === 'link' && entry.target !== 'file') || entry.kind === 'other') return 'none';
   const ext = extensionOf(entry.name);
   if (VIEWER_EXTENSIONS.has(ext)) return 'viewer';
   if (AUDIO_EXTENSIONS.has(ext)) return 'audio';
+  if (ext === 'atmos') return 'package';
   return 'system';
 }
 
@@ -214,9 +221,11 @@ export function kindOf(entry) {
   if (kind) return kind;
   return entry.exec ? 'program' : 'file';
 }
-// Names of their own for the kinds of program a file can be (what the dialog that won't run them says).
-const TYPE_NAMES = { desktop: 'Launcher', appimage: 'AppImage program', exe: 'Windows program', msi: 'Windows installer', bat: 'Windows script', cmd: 'Windows script', jar: 'Java program', flatpakref: 'Flatpak link', run: 'Installer', bin: 'Program', sh: 'Shell script', bash: 'Shell script', zsh: 'Shell script', fish: 'Shell script', py: 'Python script', pl: 'Perl script', rb: 'Ruby script' };
-const TYPE_WORDS = { image: 'image', video: 'video', audio: 'audio', pdf: 'PDF document', ebook: 'e-book', archive: 'archive', document: 'document', spreadsheet: 'spreadsheet', presentation: 'presentation', code: 'source code', text: 'text', font: 'font', program: 'program' };
+// Names of their own: the kinds of program a file can be (what the dialog that won't run them says), and code by its language.
+const TYPE_NAMES = { atmos: 'Atmos package', desktop: 'Launcher', appimage: 'AppImage program', exe: 'Windows program', msi: 'Windows installer', bat: 'Windows script', cmd: 'Windows script', jar: 'Java program', flatpakref: 'Flatpak link', run: 'Installer', bin: 'Program', sh: 'Shell script', bash: 'Shell script', zsh: 'Shell script', fish: 'Shell script', py: 'Python script', pl: 'Perl script', rb: 'Ruby script',
+  js: 'JavaScript', mjs: 'JavaScript', cjs: 'JavaScript', jsx: 'JavaScript', ts: 'TypeScript', tsx: 'TypeScript', json: 'JSON', html: 'HTML', css: 'CSS', scss: 'SCSS', xml: 'XML', yaml: 'YAML', yml: 'YAML', toml: 'TOML',
+  c: 'C', h: 'C header', cpp: 'C++', hpp: 'C++ header', cs: 'C#', rs: 'Rust', go: 'Go', java: 'Java', kt: 'Kotlin', php: 'PHP', lua: 'Lua', md: 'Markdown' };
+const TYPE_WORDS = { image: 'image', video: 'video', audio: 'audio', pdf: 'PDF document', ebook: 'e-book', archive: 'archive', document: 'document', spreadsheet: 'spreadsheet', presentation: 'presentation', code: 'code', text: 'text', font: 'font', program: 'program' };
 /** The Type column: "Folder", "PNG image", "Link (broken)", "File". */
 export function typeLabel(entry) {
   if (isFolder(entry)) return entry.kind === 'link' ? 'Link to folder' : 'Folder';
@@ -245,7 +254,7 @@ export function comparator({ key = 'name', descending = false, mixed = false } =
     name: byName,
     modified: (a, b) => (a.mtime ?? 0) - (b.mtime ?? 0),
     size: (a, b) => sizeKey(a) - sizeKey(b),
-    type: (a, b) => collator.compare(typeLabel(a), typeLabel(b)),
+    type: (a, b) => collator.compare(a.typeLabel || typeLabel(a), b.typeLabel || typeLabel(b)),
     folder: (a, b) => collator.compare(displayOf(a.rel ?? ''), displayOf(b.rel ?? '')),
     relevance: (a, b) => ((a.rank ?? 2) - (b.rank ?? 2)) || (pathLength(a) - pathLength(b)),
   }[key] || byName;
@@ -286,7 +295,9 @@ function factsOf(entry) {
   }
   return facts;
 }
-const lowerOf = facts => (facts.lower ??= facts.shown.toLocaleLowerCase());
+/** What names are compared by: lower case, and é one way (a Mac may write it as e and an accent). */
+const plainText = text => text.normalize('NFC').toLocaleLowerCase();
+const lowerOf = facts => (facts.lower ??= plainText(facts.shown));
 
 /**
  * comparator() over factsOf() records: the same order, each name's display
@@ -300,7 +311,7 @@ function factsComparator({ key = 'name', descending = false, mixed = false } = {
     name: byName,
     modified: (a, b) => (a.entry.mtime ?? 0) - (b.entry.mtime ?? 0),
     size: (a, b) => sizeKey(a.entry) - sizeKey(b.entry),
-    type: (a, b) => collator.compare(a.type ??= typeLabel(a.entry), b.type ??= typeLabel(b.entry)),
+    type: (a, b) => collator.compare(a.type ??= a.entry.typeLabel || typeLabel(a.entry), b.type ??= b.entry.typeLabel || typeLabel(b.entry)),
     folder: (a, b) => collator.compare(a.rel ??= displayOf(a.entry.rel ?? ''), b.rel ??= displayOf(b.entry.rel ?? '')),
     relevance: (a, b) => ((a.entry.rank ?? 2) - (b.entry.rank ?? 2)) || (pathLength(a) - pathLength(b)),
   }[key] || byName;
@@ -313,7 +324,7 @@ function factsComparator({ key = 'name', descending = false, mixed = false } = {
 
 /** What a tab shows: hidden ones only if asked, the filter as a case-blind part of the name, sorted. */
 export function visibleEntries(entries, { hidden = false, filter = '', sort } = {}) {
-  const needle = filter.trim().toLocaleLowerCase();
+  const needle = plainText(filter.trim());
   const kept = [];
   for (const entry of entries) {
     if (!hidden && entry.hidden) continue;
@@ -322,6 +333,42 @@ export function visibleEntries(entries, { hidden = false, filter = '', sort } = 
     kept.push(facts);
   }
   return kept.sort(factsComparator(sort)).map(facts => facts.entry);
+}
+
+// Share the preview's walks with the status bar. Keep only entries still selected;
+// a refreshed listing supplies new entries even if their names haven't changed.
+export function selectionSizes(measure) {
+  let current, previous = [], walks = new Map();
+  return items => {
+    if (current && items.length === previous.length && items.every((item, i) => item === previous[i])) return current;
+    previous = items;
+    const kept = new Map();
+    for (const item of items) if (walks.has(item)) kept.set(item, walks.get(item));
+    walks = kept;
+    function info(item) {
+      if (!kept.has(item)) kept.set(item, measure(item).catch(() => null));
+      return kept.get(item);
+    }
+    async function total() {
+      if (current !== selection) return null;
+      let bytes = 0, partial = false;
+      for (const item of items) {
+        if (!isFolder(item)) { bytes += item.size || 0; continue; }
+        if (item.kind === 'link') continue;
+        const result = await info(item);
+        if (current !== selection) return null;
+        bytes += result?.bytes || 0;
+        if (!result || result.capped) partial = true;
+      }
+      selection.known = `${partial ? 'at least ' : ''}${formatSize(bytes)}`;
+      return selection.known;
+    }
+    let pending;
+    // `known`: the total once it's measured, for a line drawn again with the same things chosen.
+    const selection = { info, known: null, size: () => pending ??= total() };
+    current = selection;
+    return selection;
+  };
 }
 
 // ── Words ───────────────────────────────────────────────────────────────────
@@ -358,6 +405,8 @@ const ERRORS = {
   EINVAL: 'That name or place won’t do',
   ENAMETOOLONG: 'The name is too long',
   ENOSPC: 'The disk is full',
+  EDQUOT: 'The disk is full',
+  EUNWRITTEN: 'The drive went away, or failed, before all of it was written. Copy it again',
   EROFS: 'That drive is read-only',
   EBUSY: 'It’s in use',
   ECHANGED: 'It changed since',
@@ -365,7 +414,9 @@ const ERRORS = {
   ETOOBIG: 'It\u2019s too big (2 MB at most)',
   ENOTRASH: 'That drive has no Trash',
   ENOUTF8: 'Its name can’t be copied (it isn’t UTF-8); move it instead',
-  ECOPY: 'Some of it couldn’t be copied',
+  ECOPY: 'It couldn’t be copied; nothing half copied was left behind',
+  EPARTIAL: 'Some of it couldn’t be copied: what could is in the folder marked “(incomplete)”',
+  EBARE: 'It’s copied, but that drive didn’t keep its date or permissions',
   ECANCELED: 'Cancelled',
   SKIPPED: 'Skipped',
   ENOAPP: 'No app opens this kind of file',
@@ -384,9 +435,11 @@ const ERRORS = {
   ECONVERT: 'ffmpeg couldn’t convert it',
   EARCHIVE: 'It isn’t an archive Atmos Files can read, or it’s damaged',
   EZIP: 'It couldn’t be zipped',
+  EPASSWORD: 'It has a password, which Atmos Files can’t open yet',
   ENOSANDBOX: 'Atmos Files’ sandbox can’t start here (bubblewrap), so nothing was read',
   ETIMEDOUT: 'It took too long, so it was stopped',
   ENOWINE: 'Wine isn’t installed',
+  ENOEXEC: 'It can’t be run from where it is: copy it to your home folder first',
 };
 // ── Drag and drop ──────────────────────────────────────────────────────────
 /**
@@ -411,7 +464,7 @@ export function fileUri(where) {
   return out;
 }
 /** A dropped text/uri-list's URIs (comments and blank lines left out; at most `max`). */
-export function uriList(text, max = 1000) {
+export function uriList(text, max = 10000) {
   return String(text || '').split(/\r?\n/).map(line => line.trim()).filter(line => line && !line.startsWith('#')).slice(0, max + 1);
 }
 
@@ -497,11 +550,11 @@ export function boxSelection(base, keys, mode) {
 
 /** Type-to-find: the first item from `start` on (wrapping) whose shown name starts with `prefix`, or -1. */
 export function findByPrefix(items, prefix, start = 0) {
-  const needle = prefix.toLocaleLowerCase();
+  const needle = plainText(prefix);
   if (!needle || !items.length) return -1;
   for (let offset = 0; offset < items.length; offset++) {
     const index = (start + offset) % items.length;
-    if (displayOf(items[index].name).toLocaleLowerCase().startsWith(needle)) return index;
+    if (plainText(displayOf(items[index].name)).startsWith(needle)) return index;
   }
   return -1;
 }

@@ -83,9 +83,10 @@ installed apps as plain files. Off NixOS, each change does nothing.
 
 | Patch | What |
 |---|---|
-| `01-nixos-programs.patch` | `system-bin.cjs` also looks in the folders the launcher gives it (`ATMOS_BIN_DIRS`, accepted only as `/nix/store/…/bin`). The modules that ran `/usr/bin/git`, `du`, `lsblk`, `findmnt`, `udisksctl` or `ionice`, or set `PATH=/usr/bin:/bin` (`cp`, `prlimit`), go through it. The sandbox also mounts `/nix/store` read-only (still no network, no home, no writing) |
+| `01-nixos-programs.patch` | `system-bin.cjs` also looks in the folders the launcher gives it (`ATMOS_BIN_DIRS`, accepted only as `/nix/store/…/bin`). The modules that ran `/usr/bin/git`, `du`, `lsblk`, `findmnt`, `udisksctl`, `setpriv`, `ionice`, `prlimit` or `/bin/bash`, or set `PATH=/usr/bin:/bin` (`cp`), go through it. The sandbox also mounts `/nix/store` read-only (still no network, no home, no writing) |
 | `02-nixos-terminal.patch` | `xdg-terminal-exec`, and the terminal `$TERMINAL` names, are also looked for in the system's folders, not only `/usr/bin` |
 | `03-nixos-app-links.patch` | Installed apps that are symlinks count. Every app in a NixOS profile is one, so without it the Applications place and the terminal search find none |
+| `04-nixos-appimages.patch` | An AppImage you said yes to is started with `appimage-run`, if the system has it |
 
 ## The package
 
@@ -110,7 +111,7 @@ missing.
 ```
 
 Atmos's tests assume Arch's `/usr/bin`, so they run in an FHS environment
-(`nix/test-env.nix`). With Atmos at a7cf320 (past 2.0.26), 332 pass. Two
+(`nix/test-env.nix`). With Atmos at 5a197af (past 2.0.31), 351 pass. Two
 skip themselves (one needs `/var/tmp` on another drive than `/tmp`, one a git
 checkout of Atmos).
 `scripts/test.cjs` leaves out five, and says why:

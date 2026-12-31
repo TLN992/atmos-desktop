@@ -10,6 +10,47 @@ const load = () => import(pathToFileURL(path.join(__dirname, 'model.js')).href);
 const odd = { bytes: Buffer.from('/home/me/f\xff', 'latin1').toString('base64'), text: '/home/me/f�' };
 const entry = (name, more = {}) => ({ name, kind: 'file', size: 0, mtime: 0, hidden: name.startsWith?.('.') ?? false, ...more });
 
+test('selection totals reuse the preview measurement and skip folder links', async () => {
+  const M = await load();
+  const folder = (name, bytes) => entry(name, { kind: 'folder', bytes });
+  const first = folder('a', 123);
+  const calls = [];
+  const choose = M.selectionSizes(async item => {
+    calls.push(item.name);
+    return { bytes: item.bytes };
+  });
+  assert.equal((await choose([first]).info(first)).bytes, 123);
+  const items = [first, entry('file', { size: 99 }), folder('empty', 0), folder('b', 234),
+    entry('link', { kind: 'link', target: 'folder' })];
+  const total = choose(items);
+  assert.equal(choose([...items]), total);
+  assert.equal(total.known, null);
+  assert.equal(await total.size(), '456 B');
+  assert.equal(choose([...items]).known, '456 B', 'drawn again at once');
+  assert.deepEqual(calls, ['a', 'empty', 'b']);
+  assert.equal(await choose([folder('empty', 0)]).size(), '0 B');
+});
+
+test('partial selections say at least; a changed selection stops queued walks', async () => {
+  const M = await load();
+  const a = entry('a', { kind: 'folder' }), b = entry('b', { kind: 'folder' });
+  const calls = [];
+  const choose = M.selectionSizes(async item => {
+    calls.push(item.name);
+    if (item === b) throw new Error('unreadable');
+    return { bytes: 123, capped: true };
+  });
+  const file = entry('file', { size: 99 });
+  assert.equal(await choose([a, file]).size(), 'at least 222 B');
+  assert.equal(await choose([b, file]).size(), 'at least 99 B');
+  choose([]);
+  calls.length = 0;
+  const old = choose([a, b]).size();
+  assert.equal(await choose([file]).size(), '99 B');
+  assert.equal(await old, null);
+  assert.deepEqual(calls, ['a']);
+});
+
 test('a song\'s time: minutes and seconds, hours when it has them', async () => {
   const M = await load();
   assert.deepEqual([0, 7.9, 65, 599, 3723, NaN, -3].map(M.clockOf), ['0:00', '0:07', '1:05', '9:59', '1:02:03', '0:00', '0:00']);
@@ -74,6 +115,8 @@ test('kinds and types from the name, a folder\'s from what it is', async () => {
   assert.equal(M.typeLabel(entry('x.pdf')), 'PDF document');
   assert.equal(M.typeLabel(entry('launcher.desktop')), 'Launcher');
   assert.equal(M.typeLabel(entry('install.sh')), 'Shell script');
+  assert.equal(M.typeLabel(entry('main.js')), 'JavaScript');
+  assert.equal(M.typeLabel(entry('sizes.HPP')), 'C++ header');
   assert.equal(M.typeLabel(entry('Game.AppImage')), 'AppImage program');
 });
 
@@ -333,6 +376,7 @@ test('where Open sends an entry: a folder in, media to the viewer, audio to the 
   assert.equal(M.openRoute(entry('film.mkv')), 'viewer');
   assert.equal(M.openRoute(entry('song.flac')), 'audio');
   assert.equal(M.openRoute(entry('scan.tiff')), 'system');
+  assert.equal(M.openRoute(entry('notes-0.2.0.atmos')), 'package');
   assert.equal(M.openRoute(entry('notes.txt')), 'system');
   assert.equal(M.openRoute(entry('launcher.desktop')), 'system', 'its own checks: never run');
   assert.equal(M.openRoute(entry('gone.jpg', { kind: 'link', target: 'broken' })), 'none');
@@ -437,4 +481,15 @@ test('a new text file\'s name: not one taken (case aside)', async () => {
   const M = await load();
   assert.equal(M.newFileName([]), 'New file.txt');
   assert.equal(M.newFileName(['new file.TXT', 'New file (2).txt']), 'New file (3).txt');
+});
+
+test('Places in your order: one it doesn\'t have yet goes last, above the Trash if that\'s last', async () => {
+  const M = await load();
+  const rows = ['home', 'downloads', 'a', 'b', 'trash'].map(key => ({ key }));
+  const keys = order => M.inOrder(rows, order).map(row => row.key).join(' ');
+  assert.equal(keys([]), 'home downloads a b trash', 'nothing moved yet');
+  assert.equal(keys(['b', 'home', 'downloads', 'a', 'trash']), 'b home downloads a trash');
+  assert.equal(keys(['downloads', 'a', 'home', 'trash']), 'downloads a home b trash', 'b is new');
+  assert.equal(keys(['trash', 'gone', 'a', 'home', 'downloads']), 'trash a home downloads b', 'one no longer there passed over');
+  assert.equal(M.inOrder([...rows, { ...rows[2] }], ['a', 'home']).length, 6, 'never one lost');
 });

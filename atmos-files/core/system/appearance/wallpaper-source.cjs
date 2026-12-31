@@ -32,7 +32,7 @@
  */
 const fs = require('fs');
 const path = require('path');
-const { sniff } = require('../../system/files/host/files-media.cjs');
+const { sniff } = require('../files/host/files-media.cjs');
 
 const MAX_BYTES = 128 * 1024 * 1024;
 const MAX_VIDEO_BYTES = 4 * 1024 * 1024 * 1024;
@@ -166,7 +166,7 @@ function createWallpaperSource({ file, keptFolder = null, fsImpl = fs, now = Dat
 
   /**
    * The image or video the wallpaper came from (a path), or null (pasted,
-   * an extension's): forgotten then. Returns whether it is kept. Anything
+   * a plugin's): forgotten then. Returns whether it is kept. Anything
    * but a kept video deletes the kept ones (pruneKept): none is the
    * wallpaper now.
    */

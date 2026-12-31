@@ -20,7 +20,8 @@
  *
  * In the preview panel (preview.js), not over the window: Esc gives the keys
  * back to the list (onEscape), it doesn't take the focus as it opens, and
- * what its bar says goes in the panel's header (`head`): one row, not two.
+ * what its bar has goes in the panel's header (`head`): a row for the history
+ * and the outline where there are any; else Save floats over the text.
  */
 import { displayOf, errorText } from './model.js';
 import { openCode } from './code-view.js';
@@ -55,7 +56,6 @@ export function openText({ api, host, path, name, read, ask, head, onEscape = ()
   look.setAttribute('aria-label', displayOf(name));
   look.innerHTML = `
     <div class="files-text-bar">
-      <span class="files-text-name"></span>
       <span class="files-text-state"></span>
       <button type="button" class="files-text-save" title="Save (Ctrl+S)" hidden>Save</button>
     </div>
@@ -64,7 +64,6 @@ export function openText({ api, host, path, name, read, ask, head, onEscape = ()
   const area = look.querySelector('.files-text-area');
   const stateEl = look.querySelector('.files-text-state');
   const saveButton = look.querySelector('.files-text-save');
-  look.querySelector('.files-text-name').textContent = displayOf(name);
 
   let ending, original; // the file's own; its text as the textarea holds it (every line ending \n)
   const fill = text => { ending = lineEnding(text); area.value = text; original = area.value; };
@@ -80,6 +79,14 @@ export function openText({ api, host, path, name, read, ask, head, onEscape = ()
     stateEl.textContent = stateLabel({ writable, dirty: dirty(), saved });
     saveButton.hidden = !dirty();
     look.classList.toggle('files-text-dirty', dirty());
+    tell();
+  }
+  // Atmos knows while there are changes, so leaving it asks too.
+  let told = false;
+  function tell(now = dirty()) {
+    if (now === told) return;
+    told = now;
+    api.unsaved?.(now ? displayOf(name) : null)?.catch(() => {});
   }
   area.addEventListener('input', () => { saved = false; draw(); });
   const bar = look.querySelector('.files-text-bar');
@@ -151,6 +158,7 @@ export function openText({ api, host, path, name, read, ask, head, onEscape = ()
     }
     if (closed) return;
     closed = true;
+    tell();
     clearTimeout(savedTimer);
     look.remove();
     bar.remove();
@@ -160,7 +168,8 @@ export function openText({ api, host, path, name, read, ask, head, onEscape = ()
   saveButton.addEventListener('click', () => { void save().then(focusText); });
   const onKey = event => {
     event.stopPropagation();
-    const ctrl = event.ctrlKey || event.metaKey;
+    if (event.metaKey) return;
+    const ctrl = event.ctrlKey;
     if (event.key === 'Escape') { event.preventDefault(); onEscape(); return; }
     if (ctrl && !event.altKey && event.key.toLowerCase() === 's') { event.preventDefault(); void save(); return; }
     // Tab: a tab in the text (the browser's own insert, so Ctrl+Z takes it back), not the next button.
@@ -173,5 +182,5 @@ export function openText({ api, host, path, name, read, ask, head, onEscape = ()
   bar.addEventListener('keydown', onKey);
 
   draw();
-  return { close, gone: () => history?.close(), get dirty() { return dirty(); }, get closed() { return closed; } };
+  return { close, gone: () => { tell(false); history?.close(); }, get dirty() { return dirty(); }, get closed() { return closed; } };
 }

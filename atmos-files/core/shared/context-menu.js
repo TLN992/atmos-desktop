@@ -9,7 +9,7 @@
  */
 
 import { listContextMenuItems } from './context-menu-registry.js';
-import { onEscape } from './shortcuts.js';
+import { onEscape } from '../keys/shortcuts.js';
 import { menuPosition } from './menu-position.js';
 
 const menu = document.getElementById('ctx-menu');
@@ -297,7 +297,7 @@ function positionAt(el, x, y) {
 // Static, additive contributions from context-menu-registry.js, rendered
 // alongside the built-in Settings row already in index.html.
 
-function renderExtensionItems() {
+function renderPluginItems() {
   if (!extensionItems) return;
   extensionItems.innerHTML = '';
   for (const item of listContextMenuItems()) {
@@ -308,7 +308,7 @@ function renderExtensionItems() {
 async function openContextMenu(x, y) {
   if (!menu) return;
   await Promise.allSettled(listContextMenuItems().map(item => item.refresh?.()));
-  renderExtensionItems();
+  renderPluginItems();
   menu.classList.remove('visible');
   positionAt(menu, x, y);
 }
@@ -347,7 +347,7 @@ document.addEventListener('click', event => {
 //   markup and listeners entirely; openMenu only positions and hosts it.
 // opts.className: extra class(es) on the menu surface, for a plugin that
 //   needs a wider/narrower menu than the 250–260px default.
-// opts.owner: what opened it (an extension's <iframe>), see openMenuOwner().
+// opts.owner: what opened it (a plugin's <iframe>), see openMenuOwner().
 // opts.doc: the document it opens in (default this one): Settings' or
 //   Settings' window, which this page draws (surface-window.js); x, y are
 //   in that window. For a right-click, openMenuAt(event, …) says both.
@@ -375,7 +375,7 @@ export function openMenuAt(event, items, opts = {}) {
   return openMenu(event.clientX, event.clientY, items, { ...opts, doc });
 }
 
-/** What opened the current menu (opts.owner), e.g. an extension's frame. */
+/** What opened the current menu (opts.owner), e.g. a plugin's frame. */
 export function openMenuOwner() {
   return _openMenu?.owner ?? null;
 }

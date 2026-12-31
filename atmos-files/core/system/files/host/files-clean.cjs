@@ -15,7 +15,7 @@
  * browser's, AI models, logs (kept to a size already).
  */
 const posix = require('path').posix;
-const { systemBin } = require('../../../js/core/system-bin.cjs');
+const { systemBin } = require('../../computer/system-bin.cjs');
 
 const LEAST = 50 * 1024 * 1024; // less than this isn't worth a row (the Trash has one with anything in it)
 const DU = systemBin('du');

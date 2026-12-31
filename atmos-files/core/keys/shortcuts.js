@@ -4,7 +4,7 @@
  * Atmos's own keys (keymap.mjs, group 'atmos') are taken here, in the
  * capture phase, before anything else on the page sees them: pressed on
  * Atmos's page, handed over by a frame (its SDK takes them before the
- * extension's code and posts them as `ui.key`, which the frame host
+ * plugin's code and posts them as `ui.key`, which the frame host
  * dispatches on `document`), or taken from a web page by Core
  * (user-input.cjs, the web engine, runShortcut). Whoever owns one
  * registers with onShortcut().
@@ -18,7 +18,7 @@ import { atmosKeyFor } from './keymap.mjs';
 const _handlers = new Map();
 const _escapeLayers = new Set();
 
-/** Run `fn(event)` when Atmos's key `id` ('switcher', 'command-bar') is pressed. */
+/** Run `fn(event)` when Atmos's key `id` ('command-bar') is pressed. */
 export function onShortcut(id, fn) {
   _handlers.set(id, fn);
   return () => { if (_handlers.get(id) === fn) _handlers.delete(id); };
@@ -61,8 +61,8 @@ function onShortcutKey(event) {
   if (id) {
     event.preventDefault();
     event.stopImmediatePropagation();
-    // Held down, only the switcher moves on; the rest would flicker.
-    if (event.repeat && id !== 'switcher') return;
+    // Held down, it would flicker.
+    if (event.repeat) return;
     runShortcut(id, event);
     return;
   }

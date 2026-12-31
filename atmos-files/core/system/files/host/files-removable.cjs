@@ -23,10 +23,11 @@
  */
 const MOUNTABLE = new Set(['vfat', 'exfat', 'ntfs', 'ext2', 'ext3', 'ext4', 'btrfs', 'xfs', 'f2fs', 'iso9660', 'udf', 'hfsplus']);
 const MIN_BYTES = 100 * 1024 * 1024;
-const { systemBin } = require('../../../js/core/system-bin.cjs');
+const { systemBin } = require('../../computer/system-bin.cjs');
 const LSBLK = systemBin('lsblk');
 const UDISKSCTL = systemBin('udisksctl');
 const FINDMNT = systemBin('findmnt');
+const SETPRIV = systemBin('setpriv'); // (util-linux, as findmnt is) ends findmnt with Atmos, even one killed
 const SETTLE_MS = 800;
 const MOUNTS_SETTLE_MS = 250;     // a burst of mount lines (a disk's partitions): one reload
 const RESTART_MS = [1000, 5000, 30_000]; // findmnt ended: started again after these (the last kept)
@@ -36,7 +37,7 @@ const fail = (code, message) => Object.assign(new Error(message), { code });
 const SYSTEM_MOUNTS = new Set(['/', '/boot', '/boot/efi', '/efi', '/home', '/usr', '/var', '/opt', '/srv', '/nix']);
 // Partitions never offered for mounting (GPT type GUIDs): EFI system, Windows recovery, Microsoft reserved, BIOS boot.
 const NOT_OFFERED_TYPES = new Set(['c12a7328-f81f-11d2-ba4b-00a0c93ec93b', 'de94bba4-06d1-4d40-a16a-bfd50179d6ac', 'e3c9e316-0b5c-4db8-817d-f92df00215ae', '21686148-6449-6e6f-744e-656564454649']);
-const LSBLK_COLUMNS = 'KNAME,PATH,PKNAME,TYPE,SIZE,FSTYPE,LABEL,UUID,HOTPLUG,MOUNTPOINTS,PARTTYPE';
+const LSBLK_COLUMNS = 'KNAME,PATH,PKNAME,TYPE,SIZE,FSTYPE,LABEL,UUID,HOTPLUG,RM,TRAN,MOUNTPOINTS,PARTTYPE';
 
 /**
  * lsblk's JSON (-J -b -o ${LSBLK_COLUMNS}, a tree or flat, as util-linux prints it): its devices, flat. Each
@@ -76,7 +77,8 @@ function parseLsblk(text) {
       fstype: typeof item.fstype === 'string' ? item.fstype : null,
       label: typeof item.label === 'string' ? item.label : null,
       key: typeof item.uuid === 'string' ? `uuid:${item.uuid}` : `path:${item.path}`,
-      hotplug: item.hotplug === true || item.hotplug === '1' || item.hotplug === 1,
+      // Some USB ports don't say they're hot-pluggable; the stick in one still is.
+      hotplug: [item.hotplug, item.rm].some(value => value === true || value === '1' || value === 1) || item.tran === 'usb',
       parttype: typeof item.parttype === 'string' ? item.parttype.toLowerCase() : null,
       system: !!kname && systemDisks.has(diskOf(kname)),
       mountpoints: mountsOf(item).filter(where => where.startsWith('/')),
@@ -109,8 +111,8 @@ const offerable = devices => devices.filter(device => !device.mountpoints.length
 function createRemovable({ execFile, spawn = null, fs, onChange: told = () => {}, log = message => console.warn(message) }) {
   let changes = 0;
   const onChange = () => { changes++; told(); };
-  const run = (file, args) => new Promise(resolve => {
-    execFile(file, args, { timeout: 20_000, env: { PATH: '/usr/bin:/bin', LC_ALL: 'C' } }, (error, stdout, stderr) => resolve({ ok: !error, stdout: String(stdout || ''), stderr: String(stderr || '') }));
+  const run = (file, args, timeout = 20_000) => new Promise(resolve => {
+    execFile(file, args, { timeout, env: { PATH: '/usr/bin:/bin', LC_ALL: 'C' } }, (error, stdout, stderr) => resolve({ ok: !error, stdout: String(stdout || ''), stderr: String(stderr || '') }));
   });
   let devices = [];
   const handled = new Set(); // keys tried (mounted, failed, or ejected): not again until the device goes
@@ -162,7 +164,7 @@ function createRemovable({ execFile, spawn = null, fs, onChange: told = () => {}
     if (!fs.existsSync(FINDMNT)) { log('[files] findmnt isn\'t there: mounts made elsewhere show when Files is opened again'); return; }
     let child;
     try {
-      child = spawn(FINDMNT, ['--poll', '--noheadings', '--output', 'ACTION,TARGET'], { stdio: ['ignore', 'pipe', 'ignore'], env: { PATH: '/usr/bin:/bin', LC_ALL: 'C' } });
+      child = spawn(SETPRIV, ['--pdeathsig', 'TERM', FINDMNT, '--poll', '--noheadings', '--output', 'ACTION,TARGET'], { stdio: ['ignore', 'pipe', 'ignore'], env: { PATH: '/usr/bin:/bin', LC_ALL: 'C' } });
     } catch (error) { log(`[files] findmnt didn't start: ${error.message}`); return; }
     mountWatch = child;
     const began = Date.now();
@@ -247,11 +249,11 @@ function createRemovable({ execFile, spawn = null, fs, onChange: told = () => {}
       for (const part of parts) {
         handled.add(part.key);
         if (!part.mountpoints.length) continue;
-        const done = await run(UDISKSCTL, ['unmount', '--no-user-interaction', '-b', part.path]);
+        const done = await run(UDISKSCTL, ['unmount', '--no-user-interaction', '-b', part.path], 0); // as long as it's still writing
         if (!done.ok) { await scan(); onChange(); throw fail(/busy/i.test(done.stderr) ? 'EBUSY' : 'EFAIL', done.stderr.trim()); }
       }
       // Off, so it can be pulled out (a card reader that can't power off: unmounted is still safe).
-      await run(UDISKSCTL, ['power-off', '--no-user-interaction', '-b', disk]);
+      await run(UDISKSCTL, ['power-off', '--no-user-interaction', '-b', disk], 0);
       await scan();
       onChange();
       return { ok: true };
@@ -269,7 +271,7 @@ function createRemovable({ execFile, spawn = null, fs, onChange: told = () => {}
       if (!device) throw fail('EINVAL', 'Not a drive');
       if (!fs.existsSync(UDISKSCTL)) throw fail('ENOTSUP', 'udisks2 isn\'t installed');
       handled.add(device.key); // a stick unmounted by hand isn't mounted again until it's plugged in again
-      const done = await run(UDISKSCTL, ['unmount', '--no-user-interaction', '-b', device.path]);
+      const done = await run(UDISKSCTL, ['unmount', '--no-user-interaction', '-b', device.path], 0);
       await scan();
       onChange();
       if (!done.ok) throw fail(/busy/i.test(done.stderr) ? 'EBUSY' : /NotAuthorized|not authorized/i.test(done.stderr) ? 'EACCES' : 'EFAIL', done.stderr.trim());

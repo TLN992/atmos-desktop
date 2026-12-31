@@ -34,6 +34,9 @@ const withCodes = bridge => (bridge ? Object.fromEntries(Object.entries(bridge).
       : result;
   }])) : null);
 const api = withCodes(window.atmosCore?.files || null);
+// A .atmos file (an Atmos plugin) is installed by Atmos, which isn't here: without this, Files shows it as
+// any other file, with no Install button (files-app.js isPackage).
+if (api) delete api.packageLook;
 
 if (nativeFrame) html.dataset.nativeFrame = '';
 else if (titleBar) {
